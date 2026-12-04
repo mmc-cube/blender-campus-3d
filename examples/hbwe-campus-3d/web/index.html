@@ -1,0 +1,1335 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>河北水利电力学院 3D 智慧校园全景沙盘</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; overflow:hidden; background:#a6ccf0; font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif; color:#fff; user-select:none; }
+
+  /* Floating 3D Building Labels Layer */
+  #labelsLayer { position:fixed; inset:0; pointer-events:none; overflow:hidden; z-index:10; }
+  .poi-tag {
+    position:absolute; transform:translate(-50%, -100%); pointer-events:auto; cursor:pointer;
+    display:flex; align-items:center; gap:5px; padding:3px 8px; border-radius:14px;
+    background:rgba(15, 23, 38, 0.78); backdrop-filter:blur(6px);
+    border:1px solid rgba(255,255,255,0.28); box-shadow:0 3px 10px rgba(0,0,0,0.32);
+    font-size:12px; font-weight:600; white-space:nowrap; color:#f4f8ff;
+    transition:transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+  }
+  .poi-tag:hover { transform:translate(-50%, -108%) scale(1.08); background:rgba(28,44,72,0.95); border-color:#ffd57a; z-index:30; }
+  .poi-tag.selected { transform:translate(-50%, -112%) scale(1.12); background:rgba(201,123,43,0.94); border-color:#ffe599; box-shadow:0 0 16px rgba(255,204,102,0.65); z-index:35; }
+  .poi-tag::after {
+    content:""; position:absolute; left:50%; bottom:-5px; transform:translateX(-50%);
+    border-left:5px solid transparent; border-right:5px solid transparent; border-top:5px solid rgba(15,23,38,0.82);
+  }
+  .poi-tag.selected::after { border-top-color:rgba(201,123,43,0.94); }
+
+  /* Search Box */
+  .search-wrap { position:relative; margin:4px 0 8px 0; }
+  #poiSearch {
+    width:100%; background:#172334; color:#f2f7ff; border:1px solid rgba(255,255,255,0.22);
+    border-radius:8px; padding:6px 10px; font-size:12px; outline:none;
+  }
+  #poiSearch:focus { border-color:#ffd57a; box-shadow:0 0 0 2px rgba(255,213,122,0.18); }
+  #searchResults {
+    position:absolute; left:0; right:0; top:32px; z-index:40; display:none; max-height:180px; overflow-y:auto;
+    background:rgba(15,23,38,0.96); border:1px solid rgba(255,213,122,0.4); border-radius:8px;
+    box-shadow:0 8px 22px rgba(0,0,0,0.45);
+  }
+  .sr-item { padding:6px 10px; cursor:pointer; border-bottom:1px solid rgba(255,255,255,0.06); font-size:12px; display:flex; justify-content:space-between; gap:6px; }
+  .sr-item:last-child { border-bottom:none; }
+  .sr-item:hover { background:rgba(255,208,118,0.16); }
+  .sr-item small { color:#8fb2d9; font-size:10.5px; }
+
+  /* Info Card Tags & Badge */
+  .ic-tags { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px; }
+  .ic-tag { background:rgba(62,230,207,0.14); color:#8bf2e2; border:1px solid rgba(62,230,207,0.34); border-radius:10px; padding:1.5px 7px; font-size:10.8px; }
+  .ic-badge { display:inline-block; font-size:10.5px; padding:1px 7px; border-radius:9px; margin-right:6px; vertical-align:middle; background:rgba(255,196,92,0.2); color:#ffd67e; border:1px solid rgba(255,196,92,0.45); }
+  .poi-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+  .cat-teach .poi-dot { background:#ffaa3b; box-shadow:0 0 6px #ffaa3b; }
+  .cat-teach { border-color:rgba(255,184,77,0.55); }
+  .cat-land .poi-dot { background:#3ee6cf; box-shadow:0 0 6px #3ee6cf; }
+  .cat-land { border-color:rgba(62,230,207,0.62); font-size:12.5px; }
+  .cat-dorm .poi-dot { background:#7be36b; box-shadow:0 0 6px #7be36b; }
+  .cat-dorm { border-color:rgba(123,227,107,0.50); font-size:11.5px; }
+
+  /* Main Left Control Panel */
+  #ui {
+    position:fixed; top:12px; left:12px; z-index:25; width:345px; max-height:calc(100vh - 24px); overflow-y:auto;
+    background:rgba(14, 20, 32, 0.84); backdrop-filter:blur(10px);
+    padding:12px 14px; border-radius:12px; border:1px solid rgba(255,255,255,0.18);
+    box-shadow:0 8px 28px rgba(0,0,0,0.35); font-size:12.5px; transition:transform 0.22s ease;
+  }
+  #ui.collapsed { transform:translateX(-370px); }
+  #uiHeader { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; }
+  #uiHeader h3 { margin:0; font-size:14.5px; color:#f7cf78; letter-spacing:0.3px; }
+  #btnToggleUI {
+    position:fixed; top:12px; left:12px; z-index:24; display:none;
+    background:rgba(14,20,32,0.86); color:#f7cf78; border:1px solid rgba(255,255,255,0.22);
+    border-radius:8px; padding:7px 11px; font-size:12.5px; font-weight:600; cursor:pointer;
+  }
+  .sec-title { margin:9px 0 4px 0; font-size:11px; font-weight:700; color:#8fb2d9; text-transform:uppercase; letter-spacing:0.6px; }
+  .row { display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
+  button {
+    background:#243348; color:#eaf2ff; border:1px solid rgba(255,255,255,0.16); border-radius:6px;
+    padding:4.5px 8.5px; font-size:11.8px; cursor:pointer; transition:all 0.14s ease;
+  }
+  button:hover { background:#354d6e; border-color:rgba(255,255,255,0.32); }
+  button.active { background:#c97b2b; border-color:#f8c878; color:#fff; font-weight:600; }
+  button.teal.active { background:#188778; border-color:#74f0dc; }
+  button.blue.active { background:#2a65b8; border-color:#84beff; }
+  .mini-btn { padding:3px 7px; font-size:11px; }
+
+  .slider-row { display:flex; align-items:center; gap:8px; margin-top:6px; font-size:11.8px; color:#d4e3f5; }
+  .slider-row input { flex:1; accent-color:#f5b759; cursor:pointer; }
+
+  /* Navigation Box */
+  .nav-box { background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:8px; padding:8px; margin-top:4px; }
+  .nav-grid { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:6px; }
+  select {
+    width:100%; background:#1b283b; color:#eef5ff; border:1px solid rgba(255,255,255,0.20);
+    border-radius:6px; padding:4px 6px; font-size:11.8px; outline:none;
+  }
+  #navResult { font-size:11.5px; color:#7de8d6; margin-top:5px; line-height:1.45; min-height:16px; }
+
+  /* Info Card Drawer (Right-Side Centered, Large Phone-Readable) */
+  #infoCard {
+    position:fixed; top:50%; right:34px; z-index:26; width:460px; max-width:calc(100vw - 48px);
+    transform:translate(120%, -50%); opacity:0; pointer-events:none;
+    background:rgba(12, 19, 32, 0.90); backdrop-filter:blur(16px);
+    border:1.5px solid rgba(255, 208, 118, 0.58); border-radius:18px; padding:22px 24px;
+    box-shadow:0 18px 48px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.12);
+    transition:transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease;
+  }
+  #infoCard.open { transform:translate(0, -50%); opacity:1; pointer-events:auto; }
+  #infoCard h4 { margin:0 0 8px 0; font-size:25px; font-weight:700; color:#ffda85; display:flex; justify-content:space-between; align-items:flex-start; gap:10px; line-height:1.25; }
+  #infoCard .alias { font-size:15px; color:#7fe5d5; margin-bottom:12px; font-weight:500; }
+  #infoCard p { margin:0 0 18px 0; font-size:16.5px; color:#e6f0fc; line-height:1.65; }
+  #infoCard .ic-badge { font-size:12.5px; padding:3px 10px; border-radius:12px; margin-right:8px; vertical-align:2px; font-weight:600; }
+  #infoCard .ic-tags { gap:8px; margin-bottom:14px; }
+  #infoCard .ic-tag { font-size:13px; padding:3.5px 11px; border-radius:12px; font-weight:500; }
+  #infoCard .row { gap:10px; }
+  #infoCard .mini-btn { padding:8px 15px; font-size:14px; border-radius:9px; font-weight:600; }
+  #infoClose { background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.14); border-radius:8px; color:#c4d6ec; font-size:20px; line-height:1; padding:3px 9px; cursor:pointer; }
+  #infoClose:hover { background:rgba(255,255,255,0.18); color:#fff; }
+
+  /* Tour Banner (Top-Center) */
+  #tourBanner {
+    position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:25; display:none;
+    background:rgba(14,22,36,0.86); backdrop-filter:blur(8px); border:1px solid rgba(116,240,220,0.55);
+    border-radius:20px; padding:7px 16px; font-size:13px; color:#e9f9ff; box-shadow:0 4px 16px rgba(0,0,0,0.3);
+  }
+
+  /* Walk Mode Hint */
+  #walkHint {
+    position:fixed; bottom:16px; left:50%; transform:translateX(-50%); z-index:25; display:none;
+    background:rgba(14,22,36,0.84); border:1px solid rgba(255,196,92,0.45); border-radius:16px;
+    padding:6px 14px; font-size:12px; color:#ffe5ae;
+  }
+
+  /* Minimal Bottom Lighting Pill (for cinematic showcase & recording) */
+  #todPillBar {
+    position:fixed; bottom:28px; left:50%; transform:translate(-50%, 16px); z-index:28;
+    display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:28px;
+    background:rgba(12, 19, 32, 0.82); backdrop-filter:blur(14px);
+    border:1px solid rgba(255,255,255,0.22); box-shadow:0 10px 30px rgba(0,0,0,0.42);
+    opacity:0; pointer-events:none; transition:opacity 0.35s ease, transform 0.35s ease;
+  }
+  #todPillBar.show { opacity:1; transform:translate(-50%, 0); }
+  .tod-pill {
+    padding:6px 16px; border-radius:20px; font-size:15px; font-weight:600; color:#b8cce4;
+    transition:all 0.25s ease; white-space:nowrap;
+  }
+  .tod-pill.active {
+    background:linear-gradient(135deg, #d9822b, #f5b953); color:#0f1726;
+    box-shadow:0 0 16px rgba(245,185,83,0.55);
+  }
+
+  /* Simulated Click Cursor & Ripple Layer */
+  #simCursor {
+    position:fixed; z-index:45; width:22px; height:22px; border-radius:50%;
+    border:2.5px solid #ffffff; background:rgba(62,230,207,0.85);
+    box-shadow:0 0 14px rgba(62,230,207,0.9), 0 2px 8px rgba(0,0,0,0.5);
+    transform:translate(-50%, -50%); pointer-events:none; display:none;
+  }
+  .sim-ripple {
+    position:fixed; z-index:44; width:24px; height:24px; border-radius:50%;
+    border:3px solid #ffe07d; box-shadow:0 0 18px rgba(255,224,125,0.85);
+    transform:translate(-50%, -50%) scale(0.5); opacity:1; pointer-events:none;
+    transition:transform 0.45s cubic-bezier(0.22,1,0.36,1), opacity 0.45s ease;
+  }
+
+  #status { margin-top:8px; padding-top:6px; border-top:1px solid rgba(255,255,255,0.10); font-size:11px; color:#9fb3cc; line-height:1.4; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./assets/vendor/three/build/three.module.js",
+    "three/addons/": "./assets/vendor/three/examples/jsm/",
+    "@mkkellogg/gaussian-splats-3d": "./assets/vendor/gs3d/gaussian-splats-3d.module.js"
+  }
+}
+</script>
+</head>
+<body>
+
+<div id="labelsLayer"></div>
+<div id="simCursor"></div>
+<div id="todPillBar">
+  <div class="tod-pill" data-pill="morning">🌅 清晨柔光</div>
+  <div class="tod-pill active" data-pill="noon">☀️ 晴朗正午</div>
+  <div class="tod-pill" data-pill="sunset">🌇 金色黄昏</div>
+</div>
+<button id="btnToggleUI">☰ 展开校园控制面板</button>
+<div id="tourBanner">🚁 无人机巡游中：<span id="tourText">南门</span></div>
+<div id="walkHint">🚶 校园漫步模式：W/A/S/D 前后左右移动 · Q/E 升降 · 鼠标拖拽环顾 · 按 ESC 退出</div>
+
+<div id="ui">
+  <div id="uiHeader">
+    <h3>🏫 河北水电学院 3D 智慧校园</h3>
+    <button id="btnHideUI" class="mini-btn" title="隐藏面板以便截图">收起</button>
+  </div>
+
+  <div class="search-wrap">
+    <input id="poiSearch" type="text" placeholder="🔍 搜建筑：图书馆 / 三食堂 / 4A / 南门 / 操场..." autocomplete="off"/>
+    <div id="searchResults"></div>
+  </div>
+
+  <div class="sec-title">🎬 视频片头运镜 & 快速机位</div>
+  <div class="row" style="margin-bottom:5px;">
+    <button id="btnIntro2" class="active" style="flex:1;" title="快捷键 P：0秒南门门头 → 快速拉升 → 点图书馆弹右侧大卡 → 切黄昏看操场 → 全校鸟瞰">🎬 播放10秒门头片头（按 P）</button>
+  </div>
+  <div class="row">
+    <button data-cam="0">全景鸟瞰</button>
+    <button data-cam="6">内环大圈俯视</button>
+    <button data-cam="2">图书馆+广场</button>
+    <button data-cam="7">四教→大活→操场</button>
+    <button data-cam="1">南门校名墙</button>
+    <button data-cam="3">操场二层看台</button>
+    <button data-cam="4">西门+校名牌</button>
+  </div>
+
+  <div class="sec-title">楼宇 3D 标识牌（点击标签飞跃+查看简介）</div>
+  <div class="row">
+    <button id="lblTeach" class="active">教学楼 1A-6</button>
+    <button id="lblLand" class="teal active">核心地标</button>
+    <button id="lblDorm" class="blue active">宿舍/生活区</button>
+  </div>
+
+  <div class="sec-title">🧭 校园 3D 发光路线导航</div>
+  <div class="nav-box">
+    <div class="nav-grid">
+      <select id="navStart" title="起点"></select>
+      <select id="navEnd" title="终点"></select>
+    </div>
+    <div class="row">
+      <button id="btnRoute" class="teal active">生成 3D 导航</button>
+      <button id="btnClearRoute" class="mini-btn">清除</button>
+      <button class="mini-btn" data-quick="4A|STADIUM">4A→操场</button>
+      <button class="mini-btn" data-quick="SOUTH_GATE|LIB">南门→图书馆</button>
+      <button class="mini-btn" data-quick="DORM5|3B">5#宿→3B</button>
+    </div>
+    <div id="navResult">选定起终点，即可沿真实校园道路生成发光导航线。</div>
+  </div>
+
+  <div class="sec-title">✨ 趣味体验 & 光照气氛</div>
+  <div class="row">
+    <button id="btnTour" class="teal">🚁 无人机自动巡游</button>
+    <button id="btnWalk" class="blue">🚶 WASD 漫步</button>
+    <button id="btnShot">📷 截图保存</button>
+  </div>
+  <div class="row" style="margin-top:6px;">
+    <button class="tod-btn" data-tod="morning">🌅 清晨</button>
+    <button class="tod-btn active" data-tod="noon">☀️ 晴朗正午</button>
+    <button class="tod-btn" data-tod="sunset">🌇 金色黄昏</button>
+    <button class="tod-btn" data-tod="cinema">🌃 蓝调映画</button>
+  </div>
+  <div class="row" style="margin-top:6px;">
+    <button id="btnMesh" class="mini-btn active">3D全校精建: 开</button>
+    <button id="btnSplat" class="mini-btn">外围3DGS远景: 关</button>
+  </div>
+  <div class="slider-row">
+    <span>画面亮度</span>
+    <input id="expSlider" type="range" min="0.80" max="2.10" step="0.05" value="1.38"/>
+    <span id="expVal">1.38</span>
+  </div>
+  <div id="status">正在加载全校 3D 模型...</div>
+</div>
+
+<div id="infoCard">
+  <h4><span><span class="ic-badge" id="icCat">地标</span><span id="icTitle">图书馆</span></span><button id="infoClose">×</button></h4>
+  <div class="alias" id="icAlias">核心地标</div>
+  <div class="ic-tags" id="icTags"></div>
+  <p id="icDesc">简介</p>
+  <div class="row">
+    <button id="icSetStart" class="mini-btn">📍 设为起点</button>
+    <button id="icSetEnd" class="mini-btn teal active">🧭 导航到这里</button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import * as GaussianSplats3D from '@mkkellogg/gaussian-splats-3d';
+
+// ========================================================================= 1. EXACT CAMPUS COORDINATE TRANSFORM
+const FR = {
+  ox: 0.60824946132982, oz: -0.6555945905616517,
+  ew: [-0.9999197765268025, -0.012666511381965305],
+  ns: [0.012666511381965305, -0.9999197765268025],
+  su: 0.006348892438908698, yg: 0.06662536412477493
+};
+const PLANE = [0.3098146422673818, -0.015641470276340927, -0.0014807867961724525];
+function _s01(t) { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); }
+function baseZ(x, y) {
+  const wx = _s01((x + 58) / 20) * (1 - _s01((x - 36) / 20));
+  const wy = _s01((y + 72) / 18) * (1 - _s01((y - 49) / 18));
+  const g = PLANE[0] + PLANE[1] * x + PLANE[2] * y;
+  const dip = -1.90 * _s01((x - 282) / 72);
+  return g + (wx * wy) * (0.025 - g) + dip;
+}
+function c2g(x, y, z) {
+  return new THREE.Vector3(
+    FR.ew[0]*FR.su*x + FR.ns[0]*FR.su*y + FR.ox,
+    -FR.su*z + FR.yg,
+    FR.ew[1]*FR.su*x + FR.ns[1]*FR.su*y + FR.oz
+  );
+}
+function g2c(v) {
+  const dx = (v.x - FR.ox) / FR.su;
+  const dz = (v.z - FR.oz) / FR.su;
+  return [
+    FR.ew[0]*dx + FR.ew[1]*dz,
+    FR.ns[0]*dx + FR.ns[1]*dz,
+    (FR.yg - v.y) / FR.su
+  ];
+}
+
+// ========================================================================= 2. SCENE, RENDERER, SHADOWS, CLOUD SKY & CINEMATIC LOOK-DEV
+const statusEl = document.getElementById('status');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.24;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9ec6ec);
+scene.fog = new THREE.FogExp2(0xbad4ec, 0.045);
+
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.008, 500);
+camera.up.set(0, -1, 0);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+
+const hemi = new THREE.HemisphereLight(0xf6faff, 0x7b756e, 1.15);
+hemi.position.set(0, -20, 0);
+scene.add(hemi);
+
+const sunMain = new THREE.DirectionalLight(0xfff6e6, 2.95);
+sunMain.position.set(-6, -10, 10);
+sunMain.castShadow = true;
+sunMain.shadow.mapSize.set(4096, 4096);
+sunMain.shadow.camera.near = 0.5;
+sunMain.shadow.camera.far = 36;
+sunMain.shadow.camera.left = -4.6;
+sunMain.shadow.camera.right = 4.6;
+sunMain.shadow.camera.top = 4.6;
+sunMain.shadow.camera.bottom = -4.6;
+sunMain.shadow.bias = -0.00035;
+sunMain.shadow.normalBias = 0.012;
+sunMain.target.position.set(0.3, 0.06, -0.3);
+scene.add(sunMain);
+scene.add(sunMain.target);
+
+const sunFill = new THREE.DirectionalLight(0xdcebff, 0.95);
+sunFill.position.set(8, -7, -6);
+scene.add(sunFill);
+
+// Visible Procedural FBM Cloud Sky Dome (works with Y-down camera.up = (0,-1,0))
+const cloudSkyUniforms = {
+  uZenith:  { value: new THREE.Vector3(0.28, 0.54, 0.90) },
+  uHorizon: { value: new THREE.Vector3(0.84, 0.91, 0.98) },
+  uCloudCol:{ value: new THREE.Vector3(0.98, 0.98, 1.00) },
+  uSunCol:  { value: new THREE.Vector3(1.0, 0.94, 0.82) },
+  uSunDir:  { value: new THREE.Vector3(-0.42, -0.68, 0.60).normalize() },
+  uCloudAmt:{ value: 0.48 },
+};
+const visibleSkyMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(220, 40, 24),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: cloudSkyUniforms,
+    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `
+      uniform vec3 uZenith, uHorizon, uCloudCol, uSunCol, uSunDir;
+      uniform float uCloudAmt;
+      varying vec3 vDir;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){
+        vec2 i = floor(p), f = fract(p);
+        vec2 u = f*f*(3.0-2.0*f);
+        return mix(mix(hash(i), hash(i+vec2(1,0)), u.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), u.x), u.y);
+      }
+      float fbm(vec2 p){
+        float v = 0.0, a = 0.5;
+        for(int i=0;i<4;i++){ v += a*noise(p); p *= 2.05; a *= 0.5; }
+        return v;
+      }
+      void main(){
+        vec3 d = normalize(vDir);
+        float up = clamp(-d.y, -1.0, 1.0);
+        vec3 gnd = mix(uHorizon, uZenith * 0.45, 0.55);
+        vec3 col = up >= 0.0 ? mix(uHorizon, uZenith, pow(up, 0.52)) : mix(uHorizon, gnd, pow(-up, 0.4));
+        if (up > 0.02) {
+          vec2 uv = d.xz / (up + 0.24) * 1.45;
+          float n = fbm(uv + vec2(1.7, 3.2));
+          float c = smoothstep(0.46, 0.80, n) * smoothstep(0.02, 0.25, up) * uCloudAmt;
+          col = mix(col, uCloudCol, c);
+        }
+        float s = max(dot(d, normalize(uSunDir)), 0.0);
+        col += uSunCol * (pow(s, 18.0) * 0.65 + pow(s, 140.0) * 2.2);
+        gl_FragColor = vec4(col, 1.0);
+      }`
+  })
+);
+scene.add(visibleSkyMesh);
+
+// Infinite Subtle Surrounding Horizon Plane (eliminates floating-island sky gap below roads!)
+const horizonMat = new THREE.MeshStandardMaterial({ color: 0x6f7a6d, roughness: 0.92, metalness: 0.0 });
+const horizonPlane = new THREE.Mesh(new THREE.PlaneGeometry(180, 180), horizonMat);
+horizonPlane.rotation.x = Math.PI / 2; // normal faces -Y (up in Y-down space)
+horizonPlane.position.set(0.3, FR.yg + 0.045, -0.3);
+horizonPlane.receiveShadow = true;
+scene.add(horizonPlane);
+
+let meshGroup = null;
+let currentTodMode = 'noon';
+const matOriginals = new Map();
+function applyLookDevMaterials(mode) {
+  if (!meshGroup) return;
+  const isCinema = mode === 'cinema';
+  meshGroup.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const objName = (obj.name || '').toLowerCase();
+    mats.forEach((m) => {
+      if (!matOriginals.has(m)) {
+        matOriginals.set(m, {
+          emissive: m.emissive ? m.emissive.clone() : null,
+          emissiveIntensity: m.emissiveIntensity ?? 1.0,
+          roughness: m.roughness,
+          metalness: m.metalness,
+          envMapIntensity: m.envMapIntensity ?? 1.0,
+        });
+      }
+      const orig = matOriginals.get(m);
+      const mName = (m.name || '').toLowerCase();
+      const isGlass = /win|glass|glaz|curtain|pane|lamp|light|sign|gold|letter/.test(mName + ' ' + objName);
+      const isRoad = /road|asphalt|plaza|pave|brick|ground|sidewalk|concrete|apron/.test(mName + ' ' + objName);
+      if (isCinema) {
+        // Natural dark blue-hour look: NO artificial glowing yellow windows!
+        if (m.emissive && orig.emissive) {
+          m.emissive.copy(orig.emissive);
+          m.emissiveIntensity = orig.emissiveIntensity;
+        }
+        if (isGlass && typeof m.roughness === 'number') {
+          m.roughness = 0.08;
+          m.metalness = 0.55;
+          if ('envMapIntensity' in m) m.envMapIntensity = 1.9;
+        } else if (isRoad && typeof m.roughness === 'number') {
+          m.roughness = Math.min(orig.roughness ?? 0.85, 0.26);
+          m.metalness = Math.max(orig.metalness ?? 0.0, 0.14);
+          if ('envMapIntensity' in m) m.envMapIntensity = 1.45;
+        } else if ('envMapIntensity' in m) {
+          m.envMapIntensity = 0.95;
+        }
+      } else {
+        if (m.emissive && orig.emissive) {
+          m.emissive.copy(orig.emissive);
+          m.emissiveIntensity = orig.emissiveIntensity;
+        }
+        if (typeof orig.roughness === 'number') m.roughness = orig.roughness;
+        if (typeof orig.metalness === 'number') m.metalness = orig.metalness;
+        if ('envMapIntensity' in m) m.envMapIntensity = 1.05;
+      }
+    });
+  });
+}
+
+let envRT = null;
+function applyTimeOfDay(mode) {
+  const cfg = {
+    morning: {
+      bg: 0xc2daf0, fogHex: 0xc8ddf0, fogDen: 0.068, hGnd: 0x768272,
+      zenith: [0.34, 0.58, 0.88], horizon: [0.92, 0.91, 0.88], cloud: [0.99, 0.96, 0.92], cloudAmt: 0.52, sunCol: [1.0, 0.92, 0.76],
+      sunDir: [-0.72, -0.40, 0.55], mainPos: [-11, -6.5, 8], mainHex: 0xffe4b5, mainInt: 2.65,
+      fillHex: 0xb8d6f8, fillInt: 0.92, hemiSky: 0xdfeeff, hemiGnd: 0x78736c, hemiInt: 1.05, exp: 1.18
+    },
+    noon: {
+      bg: 0xa2c6e8, fogHex: 0xb4cfe8, fogDen: 0.044, hGnd: 0x798674,
+      zenith: [0.26, 0.52, 0.90], horizon: [0.82, 0.90, 0.98], cloud: [0.98, 0.99, 1.00], cloudAmt: 0.45, sunCol: [1.0, 0.95, 0.85],
+      sunDir: [-0.42, -0.68, 0.60], mainPos: [-6, -10.5, 9], mainHex: 0xfff4e0, mainInt: 2.95,
+      fillHex: 0xcbe2ff, fillInt: 0.88, hemiSky: 0xe6f2ff, hemiGnd: 0x857d74, hemiInt: 1.12, exp: 1.22
+    },
+    sunset: {
+      bg: 0xc98c6e, fogHex: 0xcf9174, fogDen: 0.082, hGnd: 0x675b52,
+      zenith: [0.22, 0.28, 0.52], horizon: [0.95, 0.58, 0.36], cloud: [0.98, 0.72, 0.54], cloudAmt: 0.62, sunCol: [1.0, 0.68, 0.38],
+      sunDir: [0.78, -0.22, 0.58], mainPos: [13, -4.2, 8.5], mainHex: 0xff9b52, mainInt: 3.15,
+      fillHex: 0x7a96cc, fillInt: 0.82, hemiSky: 0xffc696, hemiGnd: 0x4e3e39, hemiInt: 0.95, exp: 1.16
+    },
+    cinema: {
+      bg: 0x162036, fogHex: 0x1e2b46, fogDen: 0.105, hGnd: 0x1f283a,
+      zenith: [0.06, 0.11, 0.24], horizon: [0.22, 0.28, 0.42], cloud: [0.30, 0.36, 0.52], cloudAmt: 0.70, sunCol: [0.95, 0.62, 0.38],
+      sunDir: [0.68, -0.18, 0.70], mainPos: [12, -5.0, 10], mainHex: 0x9bb8eb, mainInt: 1.85,
+      fillHex: 0x6f84b0, fillInt: 0.72, hemiSky: 0x5c79b2, hemiGnd: 0x262834, hemiInt: 0.82, exp: 0.96
+    }
+  }[mode] || null;
+  if (!cfg) return;
+  currentTodMode = mode;
+  scene.background = new THREE.Color(cfg.bg);
+  scene.fog = new THREE.FogExp2(cfg.fogHex, cfg.fogDen);
+  horizonMat.color.setHex(cfg.hGnd);
+  cloudSkyUniforms.uZenith.value.set(...cfg.zenith);
+  cloudSkyUniforms.uHorizon.value.set(...cfg.horizon);
+  cloudSkyUniforms.uCloudCol.value.set(...cfg.cloud);
+  cloudSkyUniforms.uCloudAmt.value = cfg.cloudAmt;
+  cloudSkyUniforms.uSunCol.value.set(...cfg.sunCol);
+  cloudSkyUniforms.uSunDir.value.set(...cfg.sunDir).normalize();
+
+  sunMain.position.set(...cfg.mainPos);
+  sunMain.color.setHex(cfg.mainHex);
+  sunMain.intensity = cfg.mainInt;
+  sunFill.color.setHex(cfg.fillHex);
+  sunFill.intensity = cfg.fillInt;
+  hemi.color.setHex(cfg.hemiSky);
+  hemi.groundColor.setHex(cfg.hemiGnd);
+  hemi.intensity = cfg.hemiInt;
+  renderer.toneMappingExposure = cfg.exp;
+  expSlider.value = cfg.exp.toFixed(2);
+  expVal.textContent = cfg.exp.toFixed(2);
+
+  applyLookDevMaterials(mode);
+
+  if (envRT) envRT.dispose();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  const skyGeo = new THREE.SphereGeometry(50, 32, 24);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: {
+      uZenith: { value: new THREE.Vector3(...cfg.zenith) },
+      uHorizon: { value: new THREE.Vector3(...cfg.horizon) },
+      uSunCol: { value: new THREE.Vector3(...cfg.sunCol) },
+      uSunDir: { value: new THREE.Vector3(...cfg.sunDir).normalize() },
+    },
+    vertexShader: `varying vec3 vDir; void main(){ vDir=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `
+      uniform vec3 uZenith, uHorizon, uSunCol, uSunDir;
+      varying vec3 vDir;
+      void main(){
+        float up = clamp(-vDir.y, -1.0, 1.0);
+        vec3 gnd = vec3(0.35, 0.34, 0.36);
+        vec3 col = up >= 0.0 ? mix(uHorizon, uZenith, pow(up, 0.55)) : mix(uHorizon, gnd, pow(-up, 0.45));
+        float s = max(dot(normalize(vDir), uSunDir), 0.0);
+        col += uSunCol * (pow(s, 20.0) * 1.1 + pow(s, 140.0) * 3.5);
+        gl_FragColor = vec4(col, 1.0);
+      }`
+  });
+  envScene.add(new THREE.Mesh(skyGeo, skyMat));
+  envRT = pmrem.fromScene(envScene, 0.02);
+  scene.environment = envRT.texture;
+  pmrem.dispose();
+}
+
+const expSlider = document.getElementById('expSlider');
+const expVal = document.getElementById('expVal');
+expSlider.addEventListener('input', () => {
+  const v = parseFloat(expSlider.value);
+  renderer.toneMappingExposure = v;
+  expVal.textContent = v.toFixed(2);
+});
+applyTimeOfDay('noon');
+document.querySelectorAll('.tod-btn').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tod-btn').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  applyTimeOfDay(b.dataset.tod);
+});
+
+// ========================================================================= 3. CAMPUS POI DIRECTORY (EXACT 1A-6 + OFFICIAL NAMES!)
+const POIS = [
+  // Teaching Buildings (Exact User-Annotated 1A..6 Wings!)
+  { id:'1A', label:'1A', name:'第一教学楼 · 1A区', alias:'勤奋楼北翼（屋顶光伏阵列）', cat:'teach', xyz:[-66.5,-157,26], node:'N_1J', desc:'一教北侧五层主教学楼，屋顶铺设双排太阳能光伏方阵，紧邻南广场西侧。' },
+  { id:'1B', label:'1B', name:'第一教学楼 · 1B区', alias:'勤奋楼南侧平顶裙房', cat:'teach', xyz:[-52.5,-200,22], node:'N_1J', desc:'一教面向中轴广场的四层阶梯教室/连廊区，屋顶带标志性金色门式格栅。' },
+  { id:'1C', label:'1C', name:'第一教学楼 · 1C区', alias:'勤奋楼西南外翼', cat:'teach', xyz:[-101,-186,25], node:'N_SW_RING', desc:'一教西南外翼教学区，毗邻宽阔的西南弧形草坪绿地与内环路。' },
+  { id:'2A', label:'2A', name:'第二教学楼 · 2A区', alias:'求是楼北翼', cat:'teach', xyz:[65.5,-162,26], node:'N_2J', desc:'二教北侧五层教学主楼，与一教 1A 沿校园中轴东西对称分布。' },
+  { id:'2B', label:'2B', name:'第二教学楼 · 2B区', alias:'求是楼南侧平顶裙房', cat:'teach', xyz:[51.5,-206,22], node:'N_2J', desc:'二教面向南广场的四层平顶连廊区，配有屋顶金色装饰框与阶梯大教室。' },
+  { id:'2C', label:'2C', name:'第二教学楼 · 2C区', alias:'求是楼东南外翼', cat:'teach', xyz:[97,-198,25], node:'N_SE_RING', desc:'二教东南翼，邻近宽阔的东南角弧形绿带与内环主干道。' },
+  { id:'3A', label:'3A', name:'第三教学楼 · 3A区', alias:'创新楼北翼', cat:'teach', xyz:[-95,-68,26], node:'N_3A', desc:'三教 U 型综合楼北翼，北临图书馆东西主干道与绿化退界，南抱红砖中心庭院。' },
+  { id:'3B', label:'3B', name:'第三教学楼 · 3B区', alias:'创新楼南翼', cat:'teach', xyz:[-101,-120,26], node:'N_PLAZA_MID', desc:'三教南翼五层教学楼，东侧经四层通透连廊直通中心大广场。' },
+  { id:'3C', label:'3C', name:'第三教学楼 · 3C区', alias:'创新楼西翼', cat:'teach', xyz:[-157,-96,22], node:'N_W_RING', desc:'三教西侧三层闭合翼，合围出带圆角绿岛与景观石的红砖内庭院。' },
+  { id:'4A', label:'4A', name:'第四教学楼 · 4A区', alias:'笃行楼北翼', cat:'teach', xyz:[96,-68.5,26], node:'N_4A', desc:'四教北翼核心教学区，出门即上东西向笔直主干道，向东直通大活与操场，向西直达图书馆！' },
+  { id:'4B', label:'4B', name:'第四教学楼 · 4B区', alias:'笃行楼南翼', cat:'teach', xyz:[96,-118.5,26], node:'N_PLAZA_MID', desc:'四教南翼五层教学楼，与 4A 共同围合东侧红砖景观庭院。' },
+  { id:'4C', label:'4C', name:'第四教学楼 · 4C区', alias:'笃行楼东翼', cat:'teach', xyz:[147.5,-105.5,22], node:'N_E_RING_MID', desc:'四教东侧三层闭合翼，紧邻东内环路与绿化退界，出门即可前往启智楼（大活）。' },
+  { id:'5',  label:'5教', name:'第五教学楼（5教）', alias:'敦品楼', cat:'teach', xyz:[-89,11,27], node:'N_5J', desc:'位于图书馆西侧，南面配停车广场与东西向主车道，北通3#/4#宿舍。' },
+  { id:'6',  label:'6教', name:'第六教学楼（6教）', alias:'励学楼', cat:'teach', xyz:[87,5,27], node:'N_6J', desc:'位于图书馆东侧，北有直通道路连接 2# 宿舍与知味餐厅。' },
+
+  // Core Landmarks
+  { id:'LIB', label:'🏛 图书馆', name:'河北水利电力学院图书馆', alias:'中轴地标 · 致远守正楼', cat:'land', xyz:[0,14,79], node:'N_LIB', desc:'全校最高标志性建筑，深红陶砖立面配琥珀金塔冠，前设大气花岗岩台阶、三根国旗杆与修剪绿篱。' },
+  { id:'DAHUO', label:'🎭 大活·启智楼', name:'大学生活动中心（大活）', alias:'启智楼 / 礼堂报告厅', cat:'land', xyz:[232,-108,26], node:'N_DAHUO_N', desc:'位于四教东侧、操场西侧的核心枢纽，北侧笔直东西主干道直接串联图书馆、四教与操场！' },
+  { id:'STADIUM', label:'🏟 综合体育场', name:'综合运动场（操场）', alias:'400米标准跑道 + 二层大看台', cat:'land', xyz:[420,-90,18], node:'N_STAD_N', desc:'标准 400m 塑胶跑道与天然绿茵场，西侧建有红砖底商+白钢桁架悬挑二层观礼看台。' },
+  { id:'COURTS', label:'🏀 东北球场', name:'东区室外篮球/网球场', alias:'蓝橙双色专业运动场', cat:'land', xyz:[448,64,14], node:'N_COURTS', desc:'位于体育场东北侧的大片连排蓝橙双色硅PU篮球场与网球场。' },
+  { id:'SOUTH_GATE', label:'🚪 南门', name:'河北水利电力学院 · 南门', alias:'主校门 · 校名红砖影壁墙', cat:'land', xyz:[0,-282,14], node:'N_SOUTH_GATE', desc:'学校礼仪主入口，含金色竖格栅门亭、「河北水利电力学院」实拍红砖校名墙与迎宾大门石广场。' },
+  { id:'WEST_GATE', label:'🚪 西门', name:'河北水利电力学院 · 西门', alias:'西侧生活区主出入口', cat:'land', xyz:[-347,38,15], node:'N_WEST_GATE', desc:'直通 5 号宿舍楼、西区小公园、尚品三食堂与商业生活区，红砖门塔镶嵌金色校名牌。' },
+  { id:'DAMEN', label:'🪨 大门石', name:'建校七十周年景观石', alias:'南轴线打卡地标', cat:'land', xyz:[0,-220,9], node:'N_DAMEN', desc:'矗立在南门迎宾广场中轴线上，是新生报到与毕业季最热门的合影地标。' },
+
+  // Dorms & Campus Life
+  { id:'DORM1', label:'1#宿舍', name:'1号学生公寓', alias:'北区东侧学生宿舍', cat:'dorm', xyz:[187,103,24], node:'N_DORM_NE', desc:'位于东北生活区，下楼即达东区主干道与 7 号公寓、篮球场。' },
+  { id:'DORM2', label:'2#宿舍', name:'2号学生公寓', alias:'北区中东学生宿舍', cat:'dorm', xyz:[90,107,26], node:'N_DORM_NE', desc:'知味餐厅东侧、6教北侧学生公寓，上学去 4教/6教/图书馆非常近。' },
+  { id:'DORM3', label:'3#宿舍', name:'3号学生公寓', alias:'北区中西学生宿舍', cat:'dorm', xyz:[-83,113,26], node:'N_DORM_NW', desc:'知味餐厅西侧、5教北侧学生公寓，步行至图书馆仅需 2 分钟。' },
+  { id:'DORM4', label:'4#宿舍', name:'4号学生公寓', alias:'西北学生宿舍', cat:'dorm', xyz:[-173,118,24], node:'N_DORM_NW', desc:'紧邻校园超市与三食堂，生活采购与就餐极其便利。' },
+  { id:'DORM5', label:'5#宿舍', name:'5号学生公寓', alias:'西门旁宿舍楼', cat:'dorm', xyz:[-309,13.5,26], node:'N_WEST_GATE', desc:'位于西门南侧，东临西区小公园，去西门取快递、逛小公园一步直达。' },
+  { id:'DORM6', label:'6#宿舍', name:'6号学生公寓', alias:'西北角学生宿舍', cat:'dorm', xyz:[-273,120,24], node:'N_WEST_N', desc:'紧邻综合服务楼、浴室与三食堂，西北生活圈核心。' },
+  { id:'DORM7', label:'7#宿舍', name:'7号学生公寓', alias:'东区 [ 型围合公寓（大活北侧）', cat:'dorm', xyz:[224,22,24], node:'N_DORM7', desc:'位于大活北侧、体育场西北的 [ 型三翼围合学生公寓，早起去操场晨跑和去 4教/6教上课两不误。' },
+  { id:'CANTEEN_N', label:'🍜 知味餐厅', name:'知味餐厅（北食堂）', alias:'图书馆正北大型 T 型食堂', cat:'dorm', xyz:[0,98,20], node:'N_B13', desc:'坐落于图书馆正北侧、2#/3# 宿舍之间，下课直奔干饭的最短路线！' },
+  { id:'CANTEEN_W', label:'🍜 尚品三食堂', name:'三食堂 · 尚品餐厅', alias:'西区双翼生活中心', cat:'dorm', xyz:[-236,68,20], node:'N_CANTEEN3', desc:'西门生活区主力双翼大食堂，紧邻超市、菜鸟驿站与综合服务楼。' },
+  { id:'SUPER', label:'🛒 超市/服务区', name:'校园超市 · 医务室', alias:'半圆形地标广场', cat:'dorm', xyz:[-168,64,16], node:'N_CANTEEN3', desc:'标志性半圆弧红砖前广场，集超市、零食、文具与日常便民服务于一体。' },
+  { id:'BATH', label:'🚿 浴室/综合楼', name:'综合服务楼 · 浴室 · 驿站', alias:'西门北侧综合楼', cat:'dorm', xyz:[-317,69,20], node:'N_WEST_N', desc:'西门北侧生活综合服务区（含浴室、营业厅与快递点）。' },
+  { id:'LABS', label:'🔬 东区实践室', name:'工程实践中心 / 实验楼群', alias:'体育场北侧 2×2 实验区', cat:'dorm', xyz:[319,55,18], node:'N_STAD_N', desc:'位于东区主干道以东、篮球场西侧的 2×2 布局实训楼群与内部 T 型通道。' },
+  { id:'HOTEL', label:'🏨 西南酒店', name:'西南综合楼 / 兴愉台球', alias:'西南林区旁', cat:'dorm', xyz:[-242,-256,22], node:'N_HOTEL', desc:'位于校园西南角大片树林旁，紧邻南环路，可直达南门。' },
+];
+const POI_MAP = Object.fromEntries(POIS.map(p => [p.id, p]));
+
+// ========================================================================= 4. REAL CAMPUS ROAD GRAPH FOR 3D DIJKSTRA NAVIGATION!
+const NODES = {
+  N_SOUTH_GATE: [0, -282], N_DAMEN: [0, -220], N_PLAZA_S: [0, -162], N_PLAZA_MID: [0, -102],
+  N_LIB_CROSS: [0, -48.2], N_LIB: [0, -26.6], N_LIB_NW: [-41.8, 48], N_LIB_NE: [43.2, 48],
+  N_1J: [-30, -162], N_2J: [30, -162], N_3A: [-95, -48.2], N_4A: [96, -48.2],
+  N_5J: [-89, -26.6], N_6J: [87, -26.6], N_6J_NE: [132, 42],
+  N_SW_RING: [-115, -225], N_SE_RING: [115, -225], N_W_RING: [-186, -48.2], N_E_RING_N: [175, -48.2],
+  N_E_RING_MID: [172, -105], N_E_RING_S: [165, -166],
+  N_DAHUO_N: [232, -48.5], N_DAHUO_S: [232, -166], N_EC_N: [280, -48.5], N_EC_S: [280, -166],
+  N_EC_SE: [280, -286], N_DORM7: [280, 5.0], N_STAD_N: [362, 5.2], N_STAD_S: [350, -155], N_COURTS: [372, 19.8],
+  N_B13: [0, 62.5], N_B13_W: [-41.8, 62.5], N_B13_E: [43.2, 62.5], N_DORM_NW: [-131, 92], N_DORM_NE: [138.2, 82],
+  N_EC_TOP: [280, 82], N_WEST_N: [-285, 92], N_WEST_JCT: [-285, 38.5], N_WEST_GATE: [-345, 38.5],
+  N_CANTEEN3: [-194, 22], N_W_RING_N: [-182, 10], N_HOTEL: [-198, -286],
+};
+const EDGES = [
+  ['N_SOUTH_GATE','N_DAMEN'],['N_DAMEN','N_PLAZA_S'],['N_PLAZA_S','N_PLAZA_MID'],['N_PLAZA_MID','N_LIB_CROSS'],
+  ['N_LIB_CROSS','N_LIB'],['N_PLAZA_S','N_1J'],['N_PLAZA_S','N_2J'],['N_1J','N_SW_RING'],['N_2J','N_SE_RING'],
+  ['N_DAMEN','N_SW_RING'],['N_DAMEN','N_SE_RING'],['N_SW_RING','N_HOTEL'],['N_SE_RING','N_EC_SE'],
+  ['N_LIB_CROSS','N_3A'],['N_LIB_CROSS','N_4A'],['N_3A','N_5J'],['N_4A','N_6J'],
+  ['N_3A','N_W_RING'],['N_4A','N_E_RING_N'],['N_W_RING','N_SW_RING'],['N_W_RING','N_W_RING_N'],
+  ['N_W_RING_N','N_LIB_NW'],['N_LIB_NW','N_LIB_NE'],['N_LIB_NE','N_6J_NE'],['N_6J_NE','N_E_RING_N'],
+  ['N_E_RING_N','N_E_RING_MID'],['N_E_RING_MID','N_E_RING_S'],['N_E_RING_S','N_SE_RING'],
+  // V11 2D-MAP CONTINUOUS ROADS: 四教 -> 大活 -> 操场 & 2#/1# -> 6教!
+  ['N_E_RING_N','N_DAHUO_N'],['N_DAHUO_N','N_EC_N'],['N_DORM7','N_STAD_N'],
+  ['N_E_RING_S','N_DAHUO_S'],['N_DAHUO_S','N_EC_S'],
+  ['N_EC_N','N_EC_S'],['N_EC_S','N_EC_SE'],['N_EC_N','N_DORM7'],['N_DORM7','N_EC_TOP'],
+  ['N_STAD_N','N_COURTS'],
+  // North Dorms & West Gate links
+  ['N_LIB_NW','N_B13_W'],['N_LIB_NE','N_B13_E'],['N_B13_W','N_B13'],['N_B13','N_B13_E'],
+  ['N_B13_W','N_DORM_NW'],['N_B13_E','N_DORM_NE'],['N_DORM_NE','N_6J_NE'],['N_DORM_NE','N_EC_TOP'],
+  ['N_DORM_NW','N_WEST_N'],['N_WEST_N','N_WEST_JCT'],['N_WEST_JCT','N_WEST_GATE'],
+  ['N_WEST_JCT','N_CANTEEN3'],['N_CANTEEN3','N_W_RING_N'],['N_CANTEEN3','N_DORM_NW'],
+];
+
+const ADJ = {};
+for (const k of Object.keys(NODES)) ADJ[k] = [];
+for (const [a, b] of EDGES) {
+  const pa = NODES[a], pb = NODES[b];
+  const w = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]);
+  ADJ[a].push([b, w]); ADJ[b].push([a, w]);
+}
+function shortestPath(startNode, endNode) {
+  const dist = {}, prev = {}, vis = new Set();
+  for (const k of Object.keys(NODES)) dist[k] = Infinity;
+  dist[startNode] = 0;
+  while (true) {
+    let u = null, best = Infinity;
+    for (const k of Object.keys(NODES)) if (!vis.has(k) && dist[k] < best) { best = dist[k]; u = k; }
+    if (!u || u === endNode) break;
+    vis.add(u);
+    for (const [v, w] of ADJ[u]) if (dist[u] + w < dist[v]) { dist[v] = dist[u] + w; prev[v] = u; }
+  }
+  if (!isFinite(dist[endNode])) return null;
+  const path = [];
+  for (let cur = endNode; cur; cur = prev[cur]) path.push(cur);
+  path.reverse();
+  return { path, meters: dist[endNode] };
+}
+
+// 3D Glowing Navigation Ribbon + Pulsing Start/End Beacons
+const navGroup = new THREE.Group();
+scene.add(navGroup);
+let navRoutePulse = [];
+function clearRoute() {
+  while (navGroup.children.length) {
+    const ch = navGroup.children.pop();
+    if (ch.geometry) ch.geometry.dispose();
+    if (ch.material) ch.material.dispose();
+  }
+  navRoutePulse = [];
+  document.getElementById('navResult').textContent = '已清除路线。选定起终点可重新生成 3D 发光导航。';
+}
+function showRoute(startId, endId) {
+  clearRoute();
+  const pA = POI_MAP[startId], pB = POI_MAP[endId];
+  if (!pA || !pB) return;
+  if (startId === endId) { document.getElementById('navResult').textContent = '起点与终点相同，请任选两个不同地点。'; return; }
+  const res = shortestPath(pA.node, pB.node);
+  if (!res) { document.getElementById('navResult').textContent = '未找到连通道路。'; return; }
+
+  const pts = [];
+  const rawXY = [[pA.xyz[0], pA.xyz[1]], ...res.path.map(id => NODES[id]), [pB.xyz[0], pB.xyz[1]]];
+  for (let i = 0; i < rawXY.length; i++) {
+    const [x, y] = rawXY[i];
+    if (i > 0 && Math.hypot(x - rawXY[i-1][0], y - rawXY[i-1][1]) < 1.5) continue;
+    pts.push(c2g(x, y, baseZ(x, y) + 1.8));
+  }
+  const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.15);
+  const tubeGeo = new THREE.TubeGeometry(curve, Math.max(40, pts.length * 14), 0.011, 8, false);
+  const tubeMat = new THREE.MeshBasicMaterial({ color: 0x3ef2d8 });
+  navGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
+
+  // Glowing animated chevron dots along route
+  const dotGeo = new THREE.SphereGeometry(0.018, 10, 8);
+  for (let i = 0; i < 16; i++) {
+    const dotMat = new THREE.MeshBasicMaterial({ color: 0xffe47a });
+    const m = new THREE.Mesh(dotGeo, dotMat);
+    navGroup.add(m);
+    navRoutePulse.push({ mesh: m, curve, t: i / 16 });
+  }
+
+  // Vertical pulsing beacons at start (green) & end (gold)
+  for (const [poi, hex] of [[pA, 0x52f28a], [pB, 0xffbe3b]]) {
+    const g0 = c2g(poi.xyz[0], poi.xyz[1], baseZ(poi.xyz[0], poi.xyz[1]) + 18);
+    const colGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.22, 12);
+    const colMat = new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.72 });
+    const col = new THREE.Mesh(colGeo, colMat);
+    col.position.copy(g0);
+    navGroup.add(col);
+  }
+
+  const totalM = Math.round(res.meters + Math.hypot(pA.xyz[0]-NODES[pA.node][0], pA.xyz[1]-NODES[pA.node][1]) + Math.hypot(pB.xyz[0]-NODES[pB.node][0], pB.xyz[1]-NODES[pB.node][1]));
+  const mins = Math.max(1, Math.round(totalM / 78));
+  document.getElementById('navResult').innerHTML = `✅ <b>${pA.label} → ${pB.label}</b>：全程约 <b>${totalM} 米</b>（步行约 <b>${mins} 分钟</b>）`;
+
+  // Smoothly frame the midpoint of the route!
+  const mid = curve.getPoint(0.5);
+  flyTo(new THREE.Vector3(mid.x - 0.15, mid.y - 1.15, mid.z + 0.95), mid, 1.1);
+}
+
+// Populate Navigation dropdowns
+const navStart = document.getElementById('navStart');
+const navEnd = document.getElementById('navEnd');
+for (const p of POIS) {
+  navStart.add(new Option(`${p.label} (${p.name})`, p.id));
+  navEnd.add(new Option(`${p.label} (${p.name})`, p.id));
+}
+navStart.value = '4A';
+navEnd.value = 'STADIUM';
+document.getElementById('btnRoute').onclick = () => showRoute(navStart.value, navEnd.value);
+document.getElementById('btnClearRoute').onclick = clearRoute;
+document.querySelectorAll('button[data-quick]').forEach(b => b.onclick = () => {
+  const [s, e] = b.dataset.quick.split('|');
+  navStart.value = s; navEnd.value = e;
+  showRoute(s, e);
+});
+
+// ========================================================================= 5. SMOOTH CAMERA FLY-TO + PRESETS + DRONE TOUR + WASD WALK
+let flyAnim = null;
+function flyTo(posV, tgtV, dur = 1.0) {
+  stopTour();
+  flyAnim = {
+    p0: camera.position.clone(), t0: controls.target.clone(),
+    p1: posV.clone(), t1: tgtV.clone(),
+    start: performance.now(), dur: dur * 1000
+  };
+}
+
+const PRESETS = [
+  { pos: [0.6086, -1.55, 2.25],    tgt: [0.25, -0.01, -0.15] },      // 0: 全景鸟瞰
+  { pos: c2g(0, -355, 16).toArray(), tgt: c2g(0, -282, 6).toArray() },   // 1: 南门校名墙 (居中 X=0)
+  { pos: c2g(0, -145, 22).toArray(), tgt: c2g(0, 8, 16).toArray() },     // 2: 图书馆+广场 (居中 X=0)
+  { pos: [-2.1327, -0.045, 0.1859],tgt: [-1.7160, 0.025, -0.1263] }, // 3: 操场二层看台
+  { pos: [2.9918, -0.040, -0.8540],tgt: [2.6749, -0.005, -0.8961] }, // 4: 西门+校名牌
+  { pos: [-0.4581, -0.5175, 0.823],tgt: [0.6970, -0.0223, -0.1465] },// 5: 1#-6#中轴
+  { pos: [0.65, -2.95, 0.08],      tgt: [0.65, 0.02, 0.01] },        // 6: 内环大圈俯视
+  { pos: [0.28, -0.68, 0.48],      tgt: [-0.95, 0.03, -0.32] },      // 7: 四教→大活→操场
+];
+function goCam(i, instant = false) {
+  const c = PRESETS[i];
+  const pv = new THREE.Vector3(...c.pos), tv = new THREE.Vector3(...c.tgt);
+  if (instant) { camera.position.copy(pv); controls.target.copy(tv); controls.update(); }
+  else flyTo(pv, tv, 1.0);
+}
+goCam(0, true);
+document.querySelectorAll('button[data-cam]').forEach(b => b.onclick = () => goCam(Number(b.dataset.cam)));
+
+// Cinematic Drone Auto-Tour
+const TOUR_STOPS = [
+  { text: '南门校名红砖影壁墙与迎宾大门石广场', pos: c2g(0, -365, 18).toArray(), tgt: c2g(0, -278, 6).toArray() },
+  { text: '中心广场中轴大道与两侧教学楼群（1A-4C）', pos: c2g(0, -225, 45).toArray(), tgt: c2g(0, -40, 8).toArray() },
+  { text: '河北水利电力学院图书馆（致远守正楼）', pos: c2g(0, -110, 22).toArray(), tgt: c2g(0, 10, 22).toArray() },
+  { text: '四教（4A/4B/4C）→ 启智楼（大活）→ 操场东西大通道', pos: [0.18, -0.58, 0.42], tgt: [-1.05, 0.02, -0.28] },
+  { text: '综合体育场 400 米跑道与二层钢桁架大看台', pos: [-2.22, -0.22, 0.46], tgt: [-1.72, 0.03, -0.12] },
+  { text: '西门校名牌、5号宿舍与西区小公园树林', pos: [3.04, -0.09, -0.78], tgt: [2.52, -0.01, -0.88] },
+  { text: '全校 3D 鸟瞰全景', pos: [0.60, -1.55, 2.25], tgt: [0.25, -0.01, -0.15] },
+];
+let tourActive = false, tourIdx = 0, tourStart = 0;
+const btnTour = document.getElementById('btnTour');
+const tourBanner = document.getElementById('tourBanner');
+const tourText = document.getElementById('tourText');
+function stopTour() {
+  tourActive = false;
+  btnTour.classList.remove('active');
+  btnTour.textContent = '🚁 无人机自动巡游';
+  tourBanner.style.display = 'none';
+}
+btnTour.onclick = () => {
+  if (tourActive) { stopTour(); return; }
+  if (walkMode) toggleWalk(false);
+  tourActive = true; tourIdx = 0; tourStart = performance.now();
+  btnTour.classList.add('active');
+  btnTour.textContent = '⏹ 停止巡游';
+  tourBanner.style.display = 'block';
+  tourText.textContent = TOUR_STOPS[0].text;
+};
+
+// WASD First-Person Walk Mode
+let walkMode = false;
+const keys = {};
+const btnWalk = document.getElementById('btnWalk');
+const walkHint = document.getElementById('walkHint');
+function toggleWalk(on) {
+  walkMode = on;
+  btnWalk.classList.toggle('active', on);
+  walkHint.style.display = on ? 'block' : 'none';
+  if (on) {
+    stopTour();
+    const p = c2g(-6, -150, baseZ(-6, -150) + 2.4);
+    const t = c2g(-4, -120, baseZ(-4, -120) + 3.0);
+    camera.position.copy(p); controls.target.copy(t); controls.update();
+  }
+}
+btnWalk.onclick = () => toggleWalk(!walkMode);
+window.addEventListener('keydown', e => {
+  if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+  keys[e.code] = true;
+  if (e.code === 'Escape') {
+    if (walkMode) toggleWalk(false);
+    if (introAnim) stopIntro();
+    if (tourActive) stopTour();
+  }
+  if (e.code === 'KeyP') playIntroScheme2();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// 10s Gate-First Cinematic Intro: South Gate -> Rapid Axis Lift -> Click Library (Right Card) -> Sunset Stadium -> Full Bird's-Eye
+let introAnim = null;
+const INTRO2_SEGMENTS = [
+  { dur: 1.2, p0:[0,-307,3.3],   t0:[0,-282.5,2.6], p1:[0,-301,3.0],    t1:[0,-282.5,2.6], ease:'linear' },
+  { dur: 1.8, p0:[0,-301,3.0],   t0:[0,-282.5,2.6], p1:[0,-230,58],     t1:[0,-25,12],     ease:'cubic', onEnd:'reveal' },
+  { dur: 1.3, p0:[0,-230,58],    t0:[0,-25,12],     p1:[-24,-108,42],   t1:[14,14,24],     ease:'cubic', onStart:'lib' },
+  { dur: 1.5, p0:[-24,-108,42],  t0:[14,14,24],     p1:[-48,-100,38],   t1:[14,14,24],     ease:'cubic' },
+  { dur: 2.4, p0:[-48,-100,38],  t0:[14,14,24],     p1:[295,-215,68],   t1:[420,-90,10],   ease:'cubic', onStart:'sunsetStadium' },
+  { dur: 1.8, p0:[295,-215,68],  t0:[420,-90,10],   p1:[-95,-345,220],  t1:[45,-60,4],     ease:'cubic' }
+];
+function stopIntro() {
+  introAnim = null;
+  const b = document.getElementById('btnIntro2');
+  if (b) b.textContent = '🎬 播放10秒门头片头（按 P）';
+}
+function playIntroScheme2() {
+  stopTour();
+  if (walkMode) toggleWalk(false);
+  flyAnim = null;
+  clearPoiHighlight();
+  infoCard.classList.remove('open');
+  applyTimeOfDay('noon');
+  uiEl.classList.add('collapsed');
+  btnToggleUI.style.display = 'none';
+  labelsLayer.style.display = 'none';
+  const b = document.getElementById('btnIntro2');
+  if (b) b.textContent = '⏹ 停止片头运镜（按 ESC）';
+  introAnim = { segIdx: 0, segStart: performance.now(), startedIdx: -1 };
+  const s0 = INTRO2_SEGMENTS[0];
+  camera.position.copy(c2g(...s0.p0));
+  controls.target.copy(c2g(...s0.t0));
+  controls.update();
+}
+document.getElementById('btnIntro2').onclick = () => {
+  if (introAnim) { stopIntro(); labelsLayer.style.display = 'block'; btnToggleUI.style.display = 'block'; }
+  else playIntroScheme2();
+};
+
+// Screenshot Button & Collapsible HUD
+document.getElementById('btnShot').onclick = () => {
+  renderer.render(scene, camera);
+  const a = document.createElement('a');
+  a.download = 'HBWE_3D_Campus_' + new Date().toISOString().slice(11, 19).replace(/:/g, '') + '.png';
+  a.href = renderer.domElement.toDataURL('image/png');
+  a.click();
+};
+const uiEl = document.getElementById('ui');
+const btnToggleUI = document.getElementById('btnToggleUI');
+document.getElementById('btnHideUI').onclick = () => { uiEl.classList.add('collapsed'); btnToggleUI.style.display = 'block'; };
+btnToggleUI.onclick = () => { uiEl.classList.remove('collapsed'); btnToggleUI.style.display = 'none'; };
+
+// ========================================================================= 6. FLOATING 3D LABELS, 3D CLICK HIGHLIGHT, SEARCH & INFO CARD
+const labelsLayer = document.getElementById('labelsLayer');
+const showCat = { teach: true, land: true, dorm: true };
+let selectedPoi = null;
+const infoCard = document.getElementById('infoCard');
+
+// 3D Ground Highlight Ring + Beacon for Selected Building
+const hlGroup = new THREE.Group();
+scene.add(hlGroup);
+let hlRing = null;
+function clearPoiHighlight() {
+  while (hlGroup.children.length) {
+    const ch = hlGroup.children.pop();
+    if (ch.geometry) ch.geometry.dispose();
+    if (ch.material) ch.material.dispose();
+  }
+  hlRing = null;
+  labelItems.forEach(it => it.el.classList.remove('selected'));
+}
+function showPoiHighlight(p) {
+  clearPoiHighlight();
+  const gz = baseZ(p.xyz[0], p.xyz[1]) + 0.6;
+  const center = c2g(p.xyz[0], p.xyz[1], gz);
+  const rInner = p.id === 'STADIUM' ? 0.42 : (p.id === 'LIB' ? 0.24 : 0.16);
+  const ringGeo = new THREE.RingGeometry(rInner, rInner + 0.035, 48);
+  ringGeo.rotateX(Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd15c, side: THREE.DoubleSide, transparent: true, opacity: 0.92 });
+  hlRing = new THREE.Mesh(ringGeo, ringMat);
+  hlRing.position.copy(center);
+  hlGroup.add(hlRing);
+
+  const beamGeo = new THREE.CylinderGeometry(0.008, 0.022, 0.26, 16);
+  const beamMat = new THREE.MeshBasicMaterial({ color: 0x3ef2d8, transparent: true, opacity: 0.62 });
+  const beam = new THREE.Mesh(beamGeo, beamMat);
+  beam.position.copy(c2g(p.xyz[0], p.xyz[1], gz + 20));
+  hlGroup.add(beam);
+}
+
+const CAT_META = {
+  teach: { label: '教学楼', tags: ['上课/自习', '中轴建筑群'] },
+  land:  { label: '核心地标', tags: ['校园地标', '打卡必去'] },
+  dorm:  { label: '生活/宿舍', tags: ['生活圈', '校园配套'] }
+};
+const POI_TAGS = {
+  LIB: ['全校最高地标', '自习圣地', '中轴核心'],
+  SOUTH_GATE: ['主校门', '红砖书法校名墙', '打卡第一站'],
+  DAMEN: ['70周年校庆', '毕业合影必拍'],
+  DAHUO: ['礼堂/报告厅', '社团活动中心'],
+  STADIUM: ['400米标准跑道', '二层看台', '夜跑圣地'],
+  COURTS: ['蓝橙硅PU球场', '篮球/网球'],
+  CANTEEN_N: ['北食堂', '下课干饭最近'],
+  CANTEEN_W: ['西区主力食堂', '紧邻超市驿站'],
+  SUPER: ['半圆红砖广场', '超市/医务室'],
+  BATH: ['浴室/营业厅', '西区综合服务'],
+};
+
+function selectPoi(p, doFly = true) {
+  if (!p) return;
+  if (introAnim) stopIntro();
+  selectedPoi = p;
+  showPoiHighlight(p);
+  const matched = labelItems.find(it => it.poi.id === p.id);
+  if (matched) matched.el.classList.add('selected');
+
+  const cm = CAT_META[p.cat] || { label: '地标', tags: [] };
+  document.getElementById('icCat').textContent = cm.label;
+  document.getElementById('icTitle').textContent = p.name;
+  document.getElementById('icAlias').textContent = p.alias;
+  const tags = POI_TAGS[p.id] || cm.tags;
+  document.getElementById('icTags').innerHTML = tags.map(t => `<span class="ic-tag">${t}</span>`).join('');
+  document.getElementById('icDesc').textContent = p.desc;
+  infoCard.classList.add('open');
+
+  if (doFly) {
+    const tgt = c2g(p.xyz[0], p.xyz[1], Math.max(4, p.xyz[2] * 0.45));
+    const camOff = p.id === 'LIB'
+      ? new THREE.Vector3(0.0, -0.25, 0.72)
+      : (p.id === 'SOUTH_GATE' ? new THREE.Vector3(0.0, -0.08, 0.30) : new THREE.Vector3(-0.22, -0.34, 0.44));
+    flyTo(tgt.clone().add(camOff), tgt, 0.95);
+  }
+}
+
+document.getElementById('infoClose').onclick = () => { infoCard.classList.remove('open'); clearPoiHighlight(); selectedPoi = null; };
+document.getElementById('icSetStart').onclick = () => { if (selectedPoi) { navStart.value = selectedPoi.id; showRoute(navStart.value, navEnd.value); } };
+document.getElementById('icSetEnd').onclick = () => { if (selectedPoi) { navEnd.value = selectedPoi.id; showRoute(navStart.value, navEnd.value); } };
+
+const labelItems = POIS.map(p => {
+  const el = document.createElement('div');
+  el.className = `poi-tag cat-${p.cat}`;
+  el.innerHTML = `<span class="poi-dot"></span><span>${p.label}</span>`;
+  el.onclick = (ev) => {
+    ev.stopPropagation();
+    selectPoi(p, true);
+  };
+  labelsLayer.appendChild(el);
+  return { poi: p, el, pos3: c2g(p.xyz[0], p.xyz[1], p.xyz[2]) };
+});
+
+// Direct 3D Building Click Picking (Raycaster -> nearest POI)
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2();
+let downXY = null;
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  downXY = [e.clientX, e.clientY];
+  if (introAnim) { stopIntro(); labelsLayer.style.display = 'block'; btnToggleUI.style.display = 'block'; }
+});
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (!downXY || !meshGroup || walkMode) return;
+  const distPx = Math.hypot(e.clientX - downXY[0], e.clientY - downXY[1]);
+  downXY = null;
+  if (distPx > 6) return; // Ignore camera orbit drags
+  pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(pointerNDC, camera);
+  const hits = raycaster.intersectObject(meshGroup, true);
+  if (!hits.length) return;
+  const [cx, cy] = g2c(hits[0].point);
+  let best = null, bestD = 68;
+  for (const p of POIS) {
+    const d = Math.hypot(cx - p.xyz[0], cy - p.xyz[1]);
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  if (best) selectPoi(best, true);
+});
+
+// Campus Building Search Box
+const poiSearch = document.getElementById('poiSearch');
+const searchResults = document.getElementById('searchResults');
+function renderSearch(q) {
+  const kw = q.trim().toLowerCase();
+  if (!kw) { searchResults.style.display = 'none'; return; }
+  const hits = POIS.filter(p =>
+    p.name.toLowerCase().includes(kw) ||
+    p.label.toLowerCase().includes(kw) ||
+    p.alias.toLowerCase().includes(kw) ||
+    p.id.toLowerCase().includes(kw)
+  ).slice(0, 8);
+  if (!hits.length) {
+    searchResults.innerHTML = '<div class="sr-item" style="color:#8fb2d9;cursor:default;">未找到匹配建筑</div>';
+    searchResults.style.display = 'block';
+    return;
+  }
+  searchResults.innerHTML = hits.map(p =>
+    `<div class="sr-item" data-pid="${p.id}"><span>${p.label} · ${p.name}</span><small>${(CAT_META[p.cat]||{}).label||''}</small></div>`
+  ).join('');
+  searchResults.style.display = 'block';
+  searchResults.querySelectorAll('.sr-item[data-pid]').forEach(el => {
+    el.onclick = () => {
+      const p = POI_MAP[el.dataset.pid];
+      poiSearch.value = p.name;
+      searchResults.style.display = 'none';
+      selectPoi(p, true);
+    };
+  });
+}
+poiSearch.addEventListener('input', () => renderSearch(poiSearch.value));
+poiSearch.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    const first = searchResults.querySelector('.sr-item[data-pid]');
+    if (first) first.click();
+  }
+});
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.search-wrap')) searchResults.style.display = 'none';
+});
+
+function bindCatToggle(btnId, cat) {
+  const b = document.getElementById(btnId);
+  b.onclick = () => { showCat[cat] = !showCat[cat]; b.classList.toggle('active', showCat[cat]); };
+}
+bindCatToggle('lblTeach', 'teach');
+bindCatToggle('lblLand', 'land');
+bindCatToggle('lblDorm', 'dorm');
+
+const _proj = new THREE.Vector3();
+function updateLabels() {
+  const w = window.innerWidth, h = window.innerHeight;
+  for (const item of labelItems) {
+    if (!showCat[item.poi.cat]) { item.el.style.display = 'none'; continue; }
+    _proj.copy(item.pos3).project(camera);
+    if (_proj.z > 1.0 || _proj.z < -1.0 || _proj.x < -1.08 || _proj.x > 1.08 || _proj.y < -1.08 || _proj.y > 1.08) {
+      item.el.style.display = 'none'; continue;
+    }
+    const sx = (_proj.x * 0.5 + 0.5) * w;
+    const sy = (-_proj.y * 0.5 + 0.5) * h;
+    item.el.style.display = 'flex';
+    item.el.style.left = sx.toFixed(1) + 'px';
+    item.el.style.top = sy.toFixed(1) + 'px';
+  }
+}
+
+// ========================================================================= 7. LOAD V9 GLB + CARVED OUTER SPLAT
+const draco = new DRACOLoader();
+draco.setDecoderPath('./assets/vendor/three/examples/jsm/libs/draco/gltf/');
+const gltfLoader = new GLTFLoader();
+gltfLoader.setDRACOLoader(draco);
+gltfLoader.load('./assets/HBWE_V1_Hybrid_Master_aligned.glb?t=' + Date.now(), (gltf) => {
+  meshGroup = gltf.scene;
+  meshGroup.traverse((obj) => {
+    if (obj.isMesh && obj.material) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach(m => { if ('envMapIntensity' in m) m.envMapIntensity = 1.05; });
+    }
+  });
+  scene.add(meshGroup);
+  applyLookDevMaterials(currentTodMode);
+  statusEl.textContent = '全部就绪！点击悬浮楼宇标签或建筑本体可飞跃查看，支持 4 套电影光影与无人机巡游。';
+}, (xhr) => {
+  if (xhr.total) statusEl.textContent = '正在加载 3D 全校模型: ' + Math.round(xhr.loaded / xhr.total * 100) + '%';
+}, (err) => { statusEl.textContent = 'GLB加载失败: ' + err; });
+
+// Outer 3DGS splat defaults OFF (lazy-loaded only if the user explicitly turns it on!)
+const splatViewer = new GaussianSplats3D.DropInViewer({
+  gpuAcceleratedSort: false, sharedMemoryForWorkers: false, dynamicScene: false,
+});
+splatViewer.visible = false;
+scene.add(splatViewer);
+let splatLoaded = false;
+
+const btnMesh = document.getElementById('btnMesh');
+btnMesh.onclick = () => {
+  if (!meshGroup) return;
+  meshGroup.visible = !meshGroup.visible;
+  btnMesh.classList.toggle('active', meshGroup.visible);
+  btnMesh.textContent = '3D全校精建: ' + (meshGroup.visible ? '开' : '关');
+};
+const btnSplat = document.getElementById('btnSplat');
+btnSplat.onclick = () => {
+  const wantOn = !splatViewer.visible;
+  splatViewer.visible = wantOn;
+  btnSplat.classList.toggle('active', wantOn);
+  btnSplat.textContent = '外围3DGS远景: ' + (wantOn ? '开' : '关');
+  if (wantOn && !splatLoaded) {
+    splatLoaded = true;
+    statusEl.textContent = '正在按需加载外围 3DGS 远景...';
+    splatViewer.addSplatScene('./assets/hbwe_v1_full_socket.splat?t=' + Date.now(), {
+      format: GaussianSplats3D.SceneFormat.Splat, progressiveLoad: false, showLoadingUI: false,
+    }).then(() => {
+      statusEl.textContent = '外围 3DGS 远景已开启。';
+    }).catch((err) => {
+      statusEl.textContent = '外围点云加载跳过: ' + err;
+    });
+  }
+};
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ========================================================================= 8. MAIN ANIMATION LOOP
+const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _up = new THREE.Vector3(0, -1, 0);
+let lastT = performance.now();
+function animate() {
+  requestAnimationFrame(animate);
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+
+  // 10s Gate-First Cinematic Intro Animation
+  if (introAnim) {
+    const seg = INTRO2_SEGMENTS[introAnim.segIdx];
+    if (introAnim.startedIdx !== introAnim.segIdx) {
+      introAnim.startedIdx = introAnim.segIdx;
+      if (seg.onStart === 'lib') {
+        selectPoi(POI_MAP['LIB'], false);
+      } else if (seg.onStart === 'sunsetStadium') {
+        infoCard.classList.remove('open');
+        clearPoiHighlight();
+        applyTimeOfDay('sunset');
+      }
+    }
+    const u = Math.min(1, (now - introAnim.segStart) / (seg.dur * 1000));
+    const e = seg.ease === 'linear'
+      ? u
+      : (u < 0.5 ? 4*u*u*u : 1 - Math.pow(-2*u + 2, 3) / 2);
+    camera.position.lerpVectors(c2g(...seg.p0), c2g(...seg.p1), e);
+    controls.target.lerpVectors(c2g(...seg.t0), c2g(...seg.t1), e);
+    if (u >= 1) {
+      if (seg.onEnd === 'reveal') {
+        labelsLayer.style.display = 'block';
+      }
+      introAnim.segIdx++;
+      if (introAnim.segIdx >= INTRO2_SEGMENTS.length) {
+        btnToggleUI.style.display = 'block';
+        stopIntro();
+      } else {
+        introAnim.segStart = now;
+      }
+    }
+  }
+
+  // Pulse selected building 3D highlight ring
+  if (hlRing) {
+    const pulse = 1.0 + 0.14 * Math.sin(now * 0.006);
+    hlRing.scale.set(pulse, 1, pulse);
+    hlRing.material.opacity = 0.65 + 0.3 * Math.sin(now * 0.006);
+  }
+
+  // Smooth fly-to animation
+  if (flyAnim) {
+    const u = Math.min(1, (now - flyAnim.start) / flyAnim.dur);
+    const e = u < 0.5 ? 4*u*u*u : 1 - Math.pow(-2*u + 2, 3) / 2;
+    camera.position.lerpVectors(flyAnim.p0, flyAnim.p1, e);
+    controls.target.lerpVectors(flyAnim.t0, flyAnim.t1, e);
+    if (u >= 1) flyAnim = null;
+  }
+
+  // Cinematic Drone Tour
+  if (tourActive) {
+    const segDur = 4800;
+    const elapsed = now - tourStart;
+    const idx = Math.floor(elapsed / segDur) % TOUR_STOPS.length;
+    const nextIdx = (idx + 1) % TOUR_STOPS.length;
+    const u = (elapsed % segDur) / segDur;
+    const e = u * u * (3 - 2 * u);
+    const s0 = TOUR_STOPS[idx], s1 = TOUR_STOPS[nextIdx];
+    camera.position.lerpVectors(new THREE.Vector3(...s0.pos), new THREE.Vector3(...s1.pos), e);
+    controls.target.lerpVectors(new THREE.Vector3(...s0.tgt), new THREE.Vector3(...s1.tgt), e);
+    if (idx !== tourIdx) { tourIdx = idx; tourText.textContent = TOUR_STOPS[idx].text; }
+  }
+
+  // WASD Walk Movement
+  if (walkMode) {
+    const spd = 0.22 * dt;
+    camera.getWorldDirection(_fwd);
+    _fwd.y = 0; _fwd.normalize();
+    _right.crossVectors(_fwd, _up).normalize();
+    const move = new THREE.Vector3();
+    if (keys['KeyW']) move.addScaledVector(_fwd, spd);
+    if (keys['KeyS']) move.addScaledVector(_fwd, -spd);
+    if (keys['KeyD']) move.addScaledVector(_right, spd);
+    if (keys['KeyA']) move.addScaledVector(_right, -spd);
+    if (keys['KeyE']) move.y -= spd * 0.7;
+    if (keys['KeyQ']) move.y += spd * 0.7;
+    if (move.lengthSq() > 0) { camera.position.add(move); controls.target.add(move); }
+  }
+
+  // Animate glowing navigation pulses
+  for (const d of navRoutePulse) {
+    d.t = (d.t + dt * 0.14) % 1.0;
+    d.mesh.position.copy(d.curve.getPoint(d.t));
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+  updateLabels();
+}
+
+// ========================================================================= 9. VIDEO & AI CAMERA CONTROL API (window.HBWE_CAM)
+window.HBWE_CAM = {
+  isReady: () => Boolean(meshGroup),
+  POIS,
+  c2g,
+  baseZ,
+  camera,
+  controls,
+  scene,
+  renderer,
+  setView(camXYZ, tgtXYZ) {
+    flyAnim = null; tourActive = false; walkMode = false;
+    camera.position.copy(c2g(camXYZ[0], camXYZ[1], camXYZ[2]));
+    controls.target.copy(c2g(tgtXYZ[0], tgtXYZ[1], tgtXYZ[2]));
+    controls.update();
+    renderer.render(scene, camera);
+  },
+  setViewFov(camXYZ, tgtXYZ, fovDeg) {
+    flyAnim = null; tourActive = false; walkMode = false;
+    if (fovDeg && Math.abs(camera.fov - fovDeg) > 0.001) {
+      camera.fov = fovDeg;
+      camera.updateProjectionMatrix();
+    }
+    camera.position.copy(c2g(camXYZ[0], camXYZ[1], camXYZ[2]));
+    controls.target.copy(c2g(tgtXYZ[0], tgtXYZ[1], tgtXYZ[2]));
+    controls.update();
+    renderer.render(scene, camera);
+  },
+  flyToCampus(camXYZ, tgtXYZ, durSec = 2.0) {
+    tourActive = false; walkMode = false;
+    flyTo(c2g(camXYZ[0], camXYZ[1], camXYZ[2]), c2g(tgtXYZ[0], tgtXYZ[1], tgtXYZ[2]), durSec);
+  },
+  setTime(mode) { applyTimeOfDay(mode); },
+  setCleanMode(clean) {
+    const on = Boolean(clean);
+    uiEl.classList.toggle('collapsed', on);
+    btnToggleUI.style.display = on ? 'none' : (uiEl.classList.contains('collapsed') ? 'block' : 'none');
+    labelsLayer.style.display = on ? 'none' : 'block';
+    infoCard.classList.remove('open');
+    tourBanner.style.display = 'none';
+    walkHint.style.display = 'none';
+  },
+  setPanelVisible(visible) {
+    uiEl.classList.toggle('collapsed', !visible);
+    btnToggleUI.style.display = 'none';
+  },
+  setLabels(visible) { labelsLayer.style.display = visible ? 'block' : 'none'; },
+  playIntroScheme2,
+  selectPoi(id, doFly = true) { selectPoi(POI_MAP[id], doFly); },
+  closeCard() { infoCard.classList.remove('open'); clearPoiHighlight(); selectedPoi = null; },
+  showRouteNoFly(s, e) { showRoute(s, e); flyAnim = null; },
+  clearRoute,
+  setTodPill(visible, mode) {
+    const bar = document.getElementById('todPillBar');
+    bar.classList.toggle('show', Boolean(visible));
+    if (mode) {
+      bar.querySelectorAll('.tod-pill').forEach(el => el.classList.toggle('active', el.dataset.pill === mode));
+    }
+  },
+  getPoiScreenPos(id) {
+    const item = labelItems.find(it => it.poi.id === id);
+    if (!item) return null;
+    const v = item.pos3.clone().project(camera);
+    return [(v.x * 0.5 + 0.5) * window.innerWidth, (-v.y * 0.5 + 0.5) * window.innerHeight];
+  },
+  setSimCursor(visible, x = 0, y = 0) {
+    const cur = document.getElementById('simCursor');
+    cur.style.display = visible ? 'block' : 'none';
+    if (visible) { cur.style.left = x + 'px'; cur.style.top = y + 'px'; }
+  },
+  spawnRipple(x, y, scale = 3.2, opacity = 0.0) {
+    let r = document.getElementById('simRippleActive');
+    if (!r) {
+      r = document.createElement('div');
+      r.id = 'simRippleActive';
+      r.className = 'sim-ripple';
+      r.style.transition = 'none';
+      document.body.appendChild(r);
+    }
+    r.style.display = opacity <= 0.01 ? 'none' : 'block';
+    r.style.left = x + 'px';
+    r.style.top = y + 'px';
+    r.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(3)})`;
+    r.style.opacity = opacity.toFixed(3);
+  },
+  capturePNG() { renderer.render(scene, camera); return renderer.domElement.toDataURL('image/png'); }
+};
+
+animate();
+</script>
+</body>
+</html>
