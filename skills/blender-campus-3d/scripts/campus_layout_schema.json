@@ -1,0 +1,94 @@
+{
+  "project_name": "My_Campus_3D",
+  "origin_note": "Metric right-handed coordinates: +X East, +Y North, +Z Up. Origin [0,0,0] at campus center.",
+  "bounds_m": {
+    "x_min": -300,
+    "x_max": 350,
+    "y_min": -250,
+    "y_max": 200,
+    "z_min": -4.0,
+    "z_max": 50.0
+  },
+  "scale_anchor": {
+    "description": "Standard 400m track outer length = 180.0m (or known gate/road width)",
+    "map_image": "refs/campus_map_2d.png",
+    "origin_px": [1000, 750],
+    "meters_per_px": 0.4
+  },
+  "roads": [
+    {
+      "name": "MainAxis",
+      "width": 14.0,
+      "ground_z": 0.05,
+      "points_xy": [[0.0, -220.0], [0.0, 40.0]]
+    }
+  ],
+  "plazas": [
+    {
+      "name": "CentralPlaza",
+      "xy": [0.0, -100.0],
+      "size_wh": [60.0, 120.0],
+      "ground_z": 0.08
+    }
+  ],
+  "buildings": [
+    {
+      "id": "MAIN_GATE",
+      "name": "Main Gate",
+      "short_name": "南门",
+      "cat": "land",
+      "tier": "hero",
+      "xy": [0.0, -210.0],
+      "size_wh": [18.0, 4.0],
+      "height": 6.0,
+      "ground_z": 0.0,
+      "rotation_deg": 0.0,
+      "photo_ref": "refs/main_gate.jpg",
+      "notes": "Hero landmark: build standalone module src/buildings/main_gate.py"
+    },
+    {
+      "id": "CENTRAL_LIB",
+      "name": "Central Library",
+      "short_name": "图书馆",
+      "cat": "land",
+      "tier": "hero",
+      "xy": [0.0, 20.0],
+      "size_wh": [68.0, 42.0],
+      "height": 48.0,
+      "ground_z": 0.0,
+      "rotation_deg": 0.0,
+      "photo_ref": "refs/library.jpg",
+      "notes": "Hero landmark: build standalone module src/buildings/central_lib.py"
+    },
+    {
+      "id": "TEACH_A",
+      "name": "Teaching Building A",
+      "short_name": "1教",
+      "cat": "teach",
+      "tier": "standard",
+      "xy": [-80.0, -90.0],
+      "size_wh": [60.0, 18.0],
+      "height": 22.0,
+      "floors": 5,
+      "ground_z": 0.0,
+      "rotation_deg": 0.0,
+      "template": "slab",
+      "wall_rgb": [0.58, 0.24, 0.16],
+      "roof_type": "flat"
+    },
+    {
+      "id": "STADIUM",
+      "name": "Campus Stadium",
+      "short_name": "操场",
+      "cat": "sport",
+      "tier": "hero",
+      "xy": [240.0, -60.0],
+      "size_wh": [120.0, 180.0],
+      "height": 12.0,
+      "ground_z": -2.5,
+      "rotation_deg": 0.0,
+      "photo_ref": "refs/stadium.jpg",
+      "notes": "Sloped terrain zone; ground_z = -2.5m."
+    }
+  ]
+}
