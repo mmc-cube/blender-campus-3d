@@ -1,119 +1,105 @@
-"""
-Phase 1 Gate: Overlay campus_layout.json buildings, connectors (CONN_*), roads,
-and plazas onto the 2D reference map with crisp Chinese labels BEFORE any 3D modeling.
+"""Draw the same metric footprints used for modeling. --map requires a calibrated scale_anchor."""
 
-Usage:
-  python verify_layout_overlay.py --layout campus_layout.json --map refs/campus_sat_z18.png --out build/verify_layout_phase1.png
-"""
 import argparse
-import json
-import math
-import os
+from pathlib import Path
+
+from layout import boundary, chinese_font, load_layout, map_frame, outlines, world_to_px
 from PIL import Image, ImageDraw, ImageFont
 
-
-CAT_COLORS = {
-    "land":  (255, 210, 90, 175),
-    "teach": (70, 230, 210, 150),
-    "dorm":  (255, 145, 110, 150),
-    "sport": (130, 235, 110, 150),
-}
-CONN_COLOR = (255, 60, 120, 210)
-PLAZA_COLOR = (195, 110, 255, 130)
-ROAD_COLOR = (90, 160, 255, 145)
+COLORS = {"land": "#ffb849", "teach": "#2acfc4", "dorm": "#f88964", "sport": "#abe75e"}
 
 
-def load_cn_font(size):
-    candidates = [
-        r"C:\Windows\Fonts\msyhbd.ttc",
-        r"C:\Windows\Fonts\msyh.ttc",
-        r"C:\Windows\Fonts\simhei.ttf",
-        "/System/Library/Fonts/PingFang.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
-    ]
-    for fp in candidates:
-        if os.path.exists(fp):
-            try:
-                return ImageFont.truetype(fp, size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
+def load_cn_font(size, font_path=None):
+    return ImageFont.truetype(chinese_font(font_path), size)
 
 
-def world_to_px(x, y, origin_px, mpp):
-    ox, oy = origin_px
-    return (ox + x / mpp, oy - y / mpp)
+def label_center(b):
+    if b.get("template") == "arc":
+        return [p + d * 0.30 for p, d in zip(b["xy"], b["size_wh"])]
+    return b["xy"]
 
 
-def rect_corners(cx, cy, w, h, rot_deg):
-    rad = math.radians(rot_deg)
-    ca, sa = math.cos(rad), math.sin(rad)
-    hw, hh = w * 0.5, h * 0.5
-    pts = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
-    return [(cx + dx * ca - dy * sa, cy + dx * sa + dy * ca) for dx, dy in pts]
+def overlay(data, map_path=None):
+    if map_path:
+        anchor = data["scale_anchor"]
+        base = Image.open(map_path).convert("RGBA")
+    else:
+        r = data["bounds_m"]
+        anchor = map_frame(
+            [r["x_min"], r["x_max"], r["y_min"], r["y_max"]], 2000, 2000, 1.07
+        )
+        base = Image.new("RGBA", (2000, 2000), "#142736")
+    mpp = anchor["meters_per_px"]
 
+    def px(p):
+        return world_to_px(*p, anchor["origin_px"], mpp)
 
-def draw_centered_text(dr, x, y, text, font, fill=(255, 255, 255, 255)):
-    bb = dr.textbbox((0, 0), text, font=font)
-    tw, th = bb[2] - bb[0], bb[3] - bb[1]
-    dr.text((x - tw * 0.5 + 1, y - th * 0.5 + 1), text, font=font, fill=(0, 0, 0, 230))
-    dr.text((x - tw * 0.5, y - th * 0.5), text, font=font, fill=fill)
+    layer = Image.new("RGBA", base.size)
+    dr = ImageDraw.Draw(layer)
+    dr.polygon(
+        list(map(px, boundary(data))),
+        fill=None if map_path else "#284c47",
+        outline="#ffdc73",
+        width=4,
+    )
+    for water in data.get("waters", []):
+        dr.polygon(
+            list(map(px, water["points_xy"])),
+            fill="#269edc80",
+            outline="#abebff",
+            width=2,
+        )
+    for pl in data.get("plazas", []):
+        for poly in outlines(pl):
+            dr.polygon(
+                list(map(px, poly)), fill="#ab7ce577", outline="#f2d2ff", width=2
+            )
+    for road in data.get("roads", []):
+        dr.line(
+            list(map(px, road["points_xy"])),
+            fill="#7bbdffe0" if road.get("kind") != "walk" else "#cee3ffc0",
+            width=max(2, round(road.get("width", 10) / mpp)),
+            joint="curve",
+        )
+    for b in data["buildings"]:
+        color = (
+            "#ff3578"
+            if b["id"].startswith("CONN_")
+            else COLORS.get(b.get("cat"), "#eaeaea")
+        )
+        for poly in outlines(b):
+            dr.polygon(list(map(px, poly)), fill=color + "75", outline=color, width=3)
+    out = Image.alpha_composite(base, layer).convert("RGB")
+    dr = ImageDraw.Draw(out)
+    font = load_cn_font(18)
+    for item in data.get("plazas", []) + data["buildings"]:
+        if not item.get("label", not item.get("id", "").startswith("CONN_")):
+            continue
+        name = item.get("short_name") or item.get("name") or item["id"]
+        x, y = px(label_center(item))
+        if "id" not in item:
+            y += 0.34 * item["size_wh"][1] / mpp
+        dr.text(
+            (x, y),
+            name,
+            font=font,
+            anchor="mm",
+            stroke_width=2,
+            stroke_fill="#0c2036",
+            fill="white" if "id" in item else "#ffdbff",
+        )
+    return out
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--layout", required=True)
-    p.add_argument("--map", required=True)
-    p.add_argument("--out", required=True)
+    p.add_argument("--map")
+    p.add_argument("--out", required=True, type=Path)
     args = p.parse_args()
-
-    data = json.load(open(args.layout, "r", encoding="utf-8"))
-    anchor = data["scale_anchor"]
-    origin_px = anchor["origin_px"]
-    mpp = float(anchor["meters_per_px"])
-
-    base = Image.open(args.map).convert("RGBA")
-    overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
-    dr = ImageDraw.Draw(overlay)
-    font_b = load_cn_font(15)
-    font_p = load_cn_font(17)
-
-    # 1. Draw plazas first (translucent violet + bright outline)
-    for pl in data.get("plazas", []):
-        cx, cy = pl["xy"]
-        w, h = pl["size_wh"]
-        corners_px = [world_to_px(x, y, origin_px, mpp) for x, y in rect_corners(cx, cy, w, h, 0.0)]
-        dr.polygon(corners_px, fill=PLAZA_COLOR, outline=(245, 200, 255, 255), width=2)
-
-    # 2. Draw roads
-    for r in data.get("roads", []):
-        pts = [world_to_px(x, y, origin_px, mpp) for x, y in r["points_xy"]]
-        w_px = max(2, int(round(r.get("width", 10.0) / mpp)))
-        if len(pts) >= 2:
-            dr.line(pts, fill=ROAD_COLOR, width=w_px)
-
-    # 3. Draw buildings & highlight CONN_* corridors distinctly
-    for b in data.get("buildings", []):
-        cx, cy = b["xy"]
-        w, h = b["size_wh"]
-        rot = b.get("rotation_deg", 0.0)
-        corners_px = [world_to_px(x, y, origin_px, mpp) for x, y in rect_corners(cx, cy, w, h, rot)]
-        is_conn = b["id"].startswith("CONN_")
-        fill = CONN_COLOR if is_conn else CAT_COLORS.get(b.get("cat", "teach"), (200, 200, 200, 150))
-        outline = (255, 255, 0, 255) if is_conn else (255, 255, 255, 240)
-        dr.polygon(corners_px, fill=fill, outline=outline, width=2 if is_conn else 1)
-        if not is_conn:
-            ux, uy = world_to_px(cx, cy, origin_px, mpp)
-            draw_centered_text(dr, ux, uy, b.get("short_name") or b["id"], font_b)
-
-    # 4. Draw plaza labels on top
-    for pl in data.get("plazas", []):
-        ux, uy = world_to_px(*pl["xy"], origin_px, mpp)
-        draw_centered_text(dr, ux, uy, pl.get("short_name") or pl["name"], font_p, fill=(255, 235, 255, 255))
-
-    out_im = Image.alpha_composite(base, overlay).convert("RGB")
-    out_im.save(args.out)
-    print(f"LAYOUT_OVERLAY_DONE: {args.out} ({len(data.get('buildings', []))} buildings, {len(data.get('roads', []))} roads, {len(data.get('plazas', []))} plazas)")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    overlay(load_layout(args.layout), args.map).save(args.out)
+    print(f"LAYOUT_OVERLAY_DONE: {args.out}")
 
 
 if __name__ == "__main__":
