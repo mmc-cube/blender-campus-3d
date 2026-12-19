@@ -8,6 +8,19 @@ const liteOnly = !$('#model').firstChild;
 const lite = liteOnly || new URLSearchParams(location.search).get('lite') === '1';
 let layout, maps, gallery, canopy, views, timer, failed = false;
 const categories = { land:'公共地标', teach:'教学科研', dorm:'生活服务', sport:'体育运动' };
+const aliases = {
+  SOUTH_GATE:['南大门','正门'], WEST_GATE:['西门'], EAST_GATE:['东大门','东门门岗'],
+  HALL:['礼堂'], ACTIVITY:['大活'], STAFF:['教工公寓'], CLINIC:['医务室'],
+  SCI:['科教中心南楼','科教南区'], SCI_EDU:['科教中心北楼','科教北区'],
+  TRAINING:['实训楼','实训中心','东门实训中心','东区实训中心'], INNOVATION:['创新楼','东区创新中心'],
+  TRACK_E:['主田径场','东操场'], TRACK_W:['桃园操场','西操场'], STAND:['主席台'],
+  MEI_FOOD:['梅园食堂','梅园'], TAO_FOOD:['桃园食堂'], LI_FOOD:['李园食堂'],
+};
+const viewAliases = {
+  SouthGuard:['西门卫','南门西门卫','南门门卫'], SouthGuardEast:['东门卫','南门东门卫','南门门卫'],
+  LibraryNorth:['图书馆到勤学楼','图书馆北侧','图书馆北面'], LibraryEntry:['图书馆主入口','图书馆正门'],
+  MeiyuanEntry:['梅园入口','梅园食堂入口','梅园餐厅门口'], Science:['东区新楼','科教中心','科教中心全景'],
+};
 function fail(error) {
   if (failed) return;
   failed = true;
@@ -26,7 +39,7 @@ function fail(error) {
     $('#retry').href = '?lite=0';
     $('#retry').textContent = '正常模式重试';
   }
-  for (const el of document.querySelectorAll('nav,#search,aside,#light,#info')) el.hidden = true;
+  for (const el of document.querySelectorAll('nav,#search,aside,#light,#info,#popular')) el.hidden = true;
   delete $('#campus').dataset.ready;
   console.warn(phase,error);
 }
@@ -75,13 +88,16 @@ full.onkeydown = e => {
 };
 
 function ripples() {
-  // Tileable tangent-space normals, not a flat blue disc in the lake.
+  // Multi-octave tileable tangent-space normals for realistic calm/breeze lake water.
   const n = 256, pixels = new Uint8Array(n*n*4);
   for (let i=0;i<n*n;i++) {
     const u = i%n*2*Math.PI/n, v = Math.floor(i/n)*2*Math.PI/n;
-    const a = Math.sin(22*v + 4*Math.sin(3*u)) + Math.sin(31*v + 5*u);
-    const b = Math.cos(12*u + 24*v) + Math.cos(56*v - 7*u);
-    pixels.set([128+19*b,128+26*a,246,255],4*i);
+    const swell = Math.sin(4*u + 6*v)*.55 + Math.cos(7*u - 5*v)*.45;
+    const mid = Math.sin(15*v + 3*Math.sin(2*u)) + Math.sin(23*v + 4*u);
+    const cap = Math.cos(34*u + 42*v)*.45 + Math.sin(52*v - 19*u)*.35;
+    const nx = 128 + Math.round((mid*.5 + cap + swell*.4)*14);
+    const ny = 128 + Math.round((mid + cap*.8 - swell*.5)*16);
+    pixels.set([nx, ny, 248, 255], 4*i);
   }
   const texture = new T.DataTexture(pixels,n,n);
   texture.wrapS = texture.wrapT = T.RepeatWrapping;
@@ -92,8 +108,41 @@ function ripples() {
   return texture;
 }
 
-async function finishes(model) {
-  // The GLB keeps compact solid materials. Only the viewer supplies ground UVs and sky reflections.
+function makeGrainTexture(seed, mode) {
+  // Zero-bundle procedural 256x256 micro-grain / cladding joint texture for PBR bump & shading.
+  const n = 256, pixels = new Uint8Array(n*n*4);
+  let g = seed >>> 0;
+  for (let y=0;y<n;y++) {
+    for (let x=0;x<n;x++) {
+      g = (Math.imul(g, 1664525) + 1013904223) >>> 0;
+      let v = 196 + ((g >>> 26) - 32)*.75;
+      if (mode === 'paver') {
+        const row = y >> 6;
+        const shift = (row & 1) ? 64 : 0;
+        const gx = (x + shift) & 127, gy = y & 63;
+        const tile = ((row * 31 + (((x + shift) >> 7) * 17)) & 7) - 3.5;
+        v = 205 + tile*3.5 + ((g >>> 27) - 16)*.9;
+        if (gx < 2 || gy < 2) v = 104;
+      } else if (mode === 'plaster') {
+        v = 216 + ((g >>> 27) - 16)*.7;
+        if (y % 128 === 0 || x % 256 === 0) v -= 24;
+      } else {
+        v = 88 + (g >>> 26);
+      }
+      const c = Math.max(0, Math.min(255, Math.round(v)));
+      pixels.set([c, c, c, 255], (y*n + x)*4);
+    }
+  }
+  const tex = new T.DataTexture(pixels, n, n);
+  tex.wrapS = tex.wrapT = T.RepeatWrapping;
+  tex.magFilter = T.LinearFilter;
+  tex.minFilter = T.LinearMipmapLinearFilter;
+  tex.generateMipmaps = tex.needsUpdate = true;
+  return tex;
+}
+
+async function finishes(model, renderer, scene) {
+  // The GLB keeps compact solid materials. The viewer supplies ground/wall UVs, PMREM IBL & bump maps.
   const loader = new T.TextureLoader();
   const textures = {};
   await Promise.all(Object.entries(maps).map(async ([key, src]) => {
@@ -110,27 +159,84 @@ async function finishes(model) {
     } else t.wrapS = t.wrapT = T.RepeatWrapping;
     textures[key] = t;
   }));
+  // Prefilter sky panorama into a PBR IBL environment cubemap once at startup.
+  let envMap = textures.sky;
+  if (textures.sky && renderer) {
+    const pmrem = new T.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    envMap = pmrem.fromEquirectangular(textures.sky).texture;
+    pmrem.dispose();
+    scene.environment = envMap;
+  }
+  textures.stone = makeGrainTexture(127, 'stone');
+  textures.plaster = makeGrainTexture(409, 'plaster');
+  textures.paver = makeGrainTexture(823, 'paver');
+  const waterNormal = ripples();
+
+  // [textureKey, tileMetres, colorHexOrNull, bumpScale, bumpKey]
   const surfaces = {
-    Lawn:['grass_ground',12,0x779050], Lawn_Axis:['grass_ground',8,0x8e9f51],
-    Turf:['grass_ground',8,0x448657], Turf_Light:['grass_ground',8,0x5a9960],
-    Sidewalk:['concrete_pavement_02',2.5,0xb5b4ad], Plaza_Stone:['concrete_pavement_02',3.6,0xd1cec4],
-    Road_Asphalt:['clean_asphalt',4,0x56585b], Granite:['granite_tile_03',5,0xe8cdb9],
-    Entry_Steps:['granite_tile_03',3.2,0xbfbdb6], Gate_Monument:['granite_tile_03',3,0xf0d2b9],
-    Gate_Tiles:['concrete_pavement_02',4,0xd1c5b0],
-    Water:[null,18,0x316775],
+    Lawn:['grass_ground',4.2,0x6d8748,.055,'grass_ground'],
+    Lawn_Axis:['grass_ground',3.4,0x557533,.048,'grass_ground'],
+    Turf:['grass_ground',5.0,0x448657,.045,'grass_ground'],
+    Turf_Light:['grass_ground',5.0,0x5a9960,.045,'grass_ground'],
+    Main_Grass:['grass_ground',5.5,0x758545,.045,'grass_ground'],
+    Taoyuan_Turf:['grass_ground',5.5,0x42764e,.045,'grass_ground'],
+    Taoyuan_Mown:['grass_ground',5.5,0x528659,.045,'grass_ground'],
+    North_Turf:['grass_ground',5.5,0x356549,.040,'grass_ground'],
+    North_Turf_Light:['grass_ground',5.5,0x427452,.040,'grass_ground'],
+    Sidewalk:['concrete_pavement_02',2.5,0xb6b5ae,.032,'paver'],
+    Plaza_Stone:['concrete_pavement_02',3.4,0xd1cec4,.035,'paver'],
+    Quay_Granite:['granite_tile_03',3.4,0xbebfbc,.025,'paver'],
+    Hall_Setts:['concrete_pavement_02',3.0,0xc0b2a0,.028,'paver'],
+    Road_Asphalt:['clean_asphalt',3.4,0x4e5155,.048,'clean_asphalt'],
+    Granite:['granite_tile_03',4.4,0xe6ccb8,.024,'granite_tile_03'],
+    Entry_Steps:['granite_tile_03',3.0,0xc2c0b9,.022,'paver'],
+    Entry_Stone:['granite_tile_03',3.6,0x85827b,.022,'plaster'],
+    Embankment:['granite_tile_03',3.4,0xc8c2b6,.026,'plaster'],
+    Gate_Monument:['stone',4,0xd6b9aa,.020,'stone'],
+    Gate_Tiles:['concrete_pavement_02',3.6,0xd2c6b2,.028,'paver'],
+    Gate_Setts:['clean_asphalt',3.6,0x47494c,.035,'clean_asphalt'],
+    Limestone:['plaster',4.8,0xe7e1d6,.016,'plaster'],
+    South_Limestone:['plaster',4.6,0xe1dfd8,.014,'plaster'],
+    Porcelain:['plaster',4.8,0xf2f0e9,.012,'plaster'],
+    Lake_Pier:['plaster',4.4,0x686a75,.016,'plaster'],
+    Lake_Clay:['plaster',4.8,0xc57044,.014,'plaster'],
+    Terracotta:['plaster',5.0,0xb85f38,.014,'plaster'],
+    Copper_Tile:['plaster',5.0,0xb45e3a,.010,'plaster'],
+    Arena_Fascia:['plaster',4.8,0xe7e5dc,.012,'plaster'],
+    Stand_Precast:['plaster',4.4,0xd0ccbf,.016,'plaster'],
+    Roof_Metal:['plaster',5.5,0xa8aca9,.020,'plaster'],
+    Roof_Zinc:['plaster',5.2,0x8e9694,.020,'plaster'],
+    Water:[null,14,0x1e433e,0,null],
   };
+  const isGlaze = /^(Glass_|Balcony_Glass|Library_Cap|Mei_(Glass|Shade|Entry|Portal_Glass)|Gate_Guard_Window|Hall_Glazing|West_Glass|Library_(Lake_)?Doors)/;
+  const isMetal = /^(Sign_|Stainless|Aluminium|Library_Fascia|Library_Stay|Stand_Rail|Photovoltaic|Arena_Array)/;
   model.traverse(obj => {
     if (!obj.isMesh) return;
     const {geometry, material} = obj;
-    if (/^(Glass_|Water|Sign_|Library_(Lake_)?Doors)/.test(material.name)) {
-      material.envMap = textures.sky;
-      material.envMapIntensity = 1.08;
+    const baseName = material.name.split('.')[0];
+    if (isGlaze.test(baseName)) {
+      material.envMap = envMap;
+      material.envMapIntensity = 1.45;
+      if (baseName !== 'Glass_Smoke' && baseName !== 'Balcony_Glass') {
+        material.roughness = Math.min(material.roughness, .085);
+        material.metalness = Math.min(material.metalness, .24);
+      } else {
+        material.roughness = .10;
+        material.metalness = .20;
+      }
+    } else if (isMetal.test(baseName)) {
+      material.envMap = envMap;
+      material.envMapIntensity = 1.15;
+    } else if (baseName === 'Water') {
+      material.envMap = envMap;
+      material.envMapIntensity = 1.55;
     }
-    const surface = surfaces[material.name];
+    const surface = surfaces[baseName];
     if (!surface) return;
-    const [key, metres, color] = surface;
-    material.color.setHex(color);
-    if (material.name === 'Lawn') {
+    const [key, metres, color, bumpScale, bumpKey] = surface;
+    if (color != null) material.color.setHex(color);
+    if (baseName === 'Lawn') {
       // At a campus-wide zoom, a pixel can span several metres. Bias only
       // the underlying soil: offsetting the lake itself submerges the quay.
       material.polygonOffset = true;
@@ -138,13 +244,18 @@ async function finishes(model) {
       material.polygonOffsetUnits = 3;
     }
     if (key) {
-      material.color.multiplyScalar(2.15);
+      if (key !== 'plaster') material.color.multiplyScalar(2.15);
+      else material.color.multiplyScalar(1.16);
       material.map = textures[key];
+      if (bumpKey && bumpScale > 0) {
+        material.bumpMap = textures[bumpKey];
+        material.bumpScale = bumpScale;
+      }
     } else {
-      material.normalMap = ripples();
-      material.normalScale.set(.5,.5);
-      material.roughness = .23;
-      material.metalness = .48;
+      material.normalMap = waterNormal;
+      material.normalScale.set(.32, .32);
+      material.roughness = .085;
+      material.metalness = .16;
     }
     const {position,normal} = geometry.attributes;
     const uv = new Float32Array(position.count*2);
@@ -177,23 +288,26 @@ async function plant(model, scene) {
   if (!sites.length) return () => {};
   const map = await new T.TextureLoader().loadAsync('data:image/webp;base64,'+canopy);
   map.colorSpace = T.SRGBColorSpace;
-  const mat = new T.MeshBasicMaterial({map,alphaTest:.36,alphaToCoverage:true});
+  const mat = new T.MeshBasicMaterial({map,alphaTest:.36,alphaToCoverage:true,side:T.DoubleSide});
   const crowns = new T.InstancedMesh(new T.PlaneGeometry(),mat,sites.length);
   crowns.frustumCulled = false;
-  const tints = [0xa3bc98,0xe4f9c2,0xe8ec9a,0xfdfdb6,0xffcd59,0xff833d,0xa3dfdc];
+  const tints = [0x9ab88f,0xd8f0b4,0xdce48c,0xf2f4a8,0xf5be4c,0xeb7836,0x92d4c8];
   sites.forEach(({tint},i)=>crowns.setColorAt(i,new T.Color(tints[tint])));
   scene.add(crowns);
   const matrix = new T.Matrix4(), scale = new T.Vector3();
   return (camera,mode) => {
     // Preserve the solid silhouettes if an entire crown is only a few pixels wide.
-    const distant = camera.right*2/camera.zoom > innerWidth*1.25;
+    const distant = camera.isOrthographicCamera && camera.right*2/camera.zoom > innerWidth*1.25;
     for (const m of proxies) m.colorWrite = m.depthWrite = distant;
     crowns.visible = !distant;
     if (distant) return;
     const top = Math.abs(camera.matrixWorld.elements[9]);
-    mat.color.setHex(mode==='夜景'?0x515f7e:mode==='夕照'?0xffbb80:0xffffff);
+    mat.color.setHex(mode==='夜景'?0x495874:mode==='夕照'?0xffc088:0xfafdf8);
     sites.forEach(({center,r,h},i)=>{
-      scale.set(r*2.68,T.MathUtils.lerp(h*.81,r*2.65,top),1);
+      // Mirror alternating billboards & vary aspect subtly to break clone regularity.
+      const flip = (i & 1) ? -1 : 1;
+      const aspect = .94 + ((i * 7) % 11) * .014;
+      scale.set(r*2.68*flip*aspect,T.MathUtils.lerp(h*.81,r*2.65,top),1);
       matrix.compose(center,camera.quaternion,scale);
       crowns.setMatrixAt(i,matrix);
     });
@@ -233,9 +347,7 @@ async function start() {
   for (const v of layout.views || []) {
     if (!v.feature || !gallery[v.name]) continue;
     if (!views.has(v.feature)) views.set(v.feature, []);
-    const group = views.get(v.feature);
-    if (v.focus_material) group.unshift(v);
-    else group.push(v);
+    views.get(v.feature).push(v);
   }
   $('h1').textContent = layout.project_name;
   if (lite) {
@@ -250,13 +362,15 @@ async function start() {
   canvas.addEventListener('webglcontextlost',()=>fail(Error('图形上下文丢失')));
   const renderer = new T.WebGLRenderer({canvas,context,antialias:!lite,alpha:true});
   renderer.setPixelRatio(lite ? 1 : Math.min(2, devicePixelRatio));
+  renderer.toneMapping = T.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = !lite;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   const model = await loadCampus();
   progress('准备校园材质');
-  if (!lite) await finishes(model);
   const scene = new T.Scene();
+  if (!lite) await finishes(model, renderer, scene);
   scene.add(model);
   const targets = new Map(), materials = new Set(), pickable = [], fine = [];
   model.traverse(obj => {
@@ -282,12 +396,15 @@ async function start() {
   progress('绘制校园首帧');
   const center = bounds.getCenter(new T.Vector3());
   const span = Math.max(...bounds.getSize(new T.Vector3()).toArray());
-  const camera = new T.OrthographicCamera(-1,1,1,-1,1,span*6);
+  const ortho = new T.OrthographicCamera(-1,1,1,-1,1,span*6);
+  const lens = new T.PerspectiveCamera(50,1,.15,span*6);
+  let camera = ortho;
   const controls = new OrbitControls(camera, canvas);
-  controls.maxPolarAngle = Math.PI*.48;
+  controls.minDistance = 1;
+  controls.maxDistance = span*4;
   controls.minZoom = .42;
   controls.maxZoom = 35;
-  controls.zoomToCursor = true;
+
   const light = new T.DirectionalLight();
   light.castShadow = true;
   light.shadow.mapSize.set(2048,2048);
@@ -304,6 +421,14 @@ async function start() {
   scene.add(floor);
   // Multiple control changes, resizing and lighting often happen in the same frame.
   let pending = false;
+  const fogs = {
+    '日间': new T.FogExp2(0xdce7ed, .00044),
+    '夕照': new T.FogExp2(0xebd2be, .00044),
+    '夜景': new T.FogExp2(0x111f32, .00062),
+  };
+  function updateFog() {
+    scene.fog = camera === lens ? (fogs[$('select').value] || fogs['日间']) : null;
+  }
   function draw() {
     if (pending || failed) return;
     pending = true;
@@ -312,8 +437,9 @@ async function start() {
       if (failed) return;
       try {
         camera.updateMatrixWorld();
+        updateFog();
         orientTrees(camera, $('select').value);
-        const close = camera.right * 2 / camera.zoom < span*.52;
+        const close = camera === lens || camera.right * 2 / camera.zoom < span*.52;
         for (const obj of fine) obj.visible = close;
         renderer.render(scene,camera);
         if (context.isContextLost()) throw Error('图形上下文丢失');
@@ -331,23 +457,47 @@ async function start() {
     const mode = $('select').value;
     const night = mode === '夜景', warm = mode === '夕照';
     document.body.dataset.mode = mode;
+    renderer.toneMappingExposure = night ? 1.15 : warm ? 1.06 : 1.02;
+    if ('environmentIntensity' in scene) {
+      scene.environmentIntensity = night ? .16 : warm ? .46 : .62;
+    }
     if (entryView && !night) {
       // Afternoon light from the plaza, rather than backlighting the recessed door.
       light.position.set(-1, warm ? .42 : .82, -.12);
     } else light.position.set(warm ? -1 : .85, warm ? .5 : 1.25, .62);
     light.position.normalize().multiplyScalar(span*2).add(center);
-    light.color.setHex(night ? 0x91bfff : warm ? 0xffb45e : 0xfff0d8);
-    light.intensity = night ? .55 : warm ? 3.65 : 2.42;
-    ambient.intensity = night ? .25 : warm ? 1.32 : 1.81;
+    light.color.setHex(night ? 0x8dbdff : warm ? 0xffb868 : 0xfff3de);
+    light.intensity = night ? .62 : warm ? 3.25 : 2.35;
+    ambient.color.setHex(night ? 0x45608a : warm ? 0xffe4c4 : 0xf2f8ff);
+    ambient.groundColor.setHex(night ? 0x162235 : warm ? 0x9b7660 : 0xdfd4c6);
+    ambient.intensity = night ? .30 : warm ? 1.05 : 1.38;
     for (const m of materials) {
-      if (m.envMap) m.envMapIntensity = night ? .13 : warm ? .71 : 1.08;
-      if (/Glass_Azure|Lamp|Sign_/.test(m.name)) m.emissive.setHex(night ? 0xffae4a : 0);
+      const base = m.name.split('.')[0];
+      if (m.envMap) {
+        const isWater = base === 'Water';
+        m.envMapIntensity = night ? (isWater ? .42 : .18) : warm ? (isWater ? 1.15 : .85) : (isWater ? 1.55 : 1.35);
+      }
+      if (base === 'Glass_Smoke' || base === 'Balcony_Glass') {
+        m.emissive.setHex(0);
+      } else if (base === 'Lamp') {
+        m.emissive.setHex(night ? 0xffd07a : 0);
+        m.emissiveIntensity = night ? 1.45 : 1.0;
+      } else if (/^(Glass_Clear)$/.test(base)) {
+        m.emissive.setHex(night ? 0xffcf86 : warm ? 0x3b2612 : 0);
+        m.emissiveIntensity = night ? .82 : 1.0;
+      } else if (/^(Glass_|Mei_Glass|Hall_Glazing)/.test(base)) {
+        m.emissive.setHex(night ? 0xffa642 : warm ? 0x2d1b0c : 0);
+        m.emissiveIntensity = night ? .88 : 1.0;
+      } else if (/^Sign_/.test(base)) {
+        m.emissive.setHex(night ? 0xffb84d : 0);
+        m.emissiveIntensity = night ? .78 : 1.0;
+      }
     }
     renderer.shadowMap.needsUpdate = true;
     draw();
   }
   const nav = $('nav'), info = $('#info'), results = $('#results'), input = $('input');
-  let selected, entryView = false;
+  let selected, activeView, entryView = false;
   const outline = layout.boundary_xy || [
     [bounds.min.x,-bounds.min.z],[bounds.min.x,-bounds.max.z],
     [bounds.max.x,-bounds.min.z],[bounds.max.x,-bounds.max.z],
@@ -368,30 +518,38 @@ async function start() {
     camera.updateProjectionMatrix();
     controls.update();
   }
-  function frameSides() {
+  function frameSelection() {
     camera.clearViewOffset();
-    if (!selected || sides.hidden || innerWidth > 870) return;
-    // On phones the steps must remain between the search field and the info card.
-    const top = $('#search').getBoundingClientRect().bottom+10;
-    const horizontal = innerWidth>=520 && innerHeight<=495;
-    const bottom = (horizontal ? nav : info).getBoundingClientRect().top-12;
-    if (bottom-top < 120) return;
-    const available = (bottom-top) / innerHeight;
-    const projected = (selected.height || 18) + Math.max(...selected.size_wh)*(entryView ? .26 : .49);
-    camera.zoom = Math.min(camera.zoom, available*2*camera.top/projected);
-    const shift = horizontal ? (innerWidth-info.getBoundingClientRect().right-$('#plus').getBoundingClientRect().left)/2 : 0;
-    camera.setViewOffset(innerWidth,innerHeight,shift,(innerHeight-top-bottom)/2,innerWidth,innerHeight);
+    if (!selected) return;
+    // Place the optical axis in the clear area, not under the mobile sheet.
+    const beside = innerWidth > 870 || (innerWidth >= 520 && innerHeight <= 495);
+    const left = beside ? info.getBoundingClientRect().right + 12 : 10;
+    const right = beside ? $('aside').getBoundingClientRect().left - 12 : innerWidth - 10;
+    const top = $('#search').getBoundingClientRect().bottom + 12;
+    const bottom = (beside ? nav : info).getBoundingClientRect().top - 12;
+    const w = Math.max(100,right-left), h = Math.max(100,bottom-top);
+    if (camera === lens) {
+      // Blender uses a 36 mm horizontal sensor. Preserve the rendered field
+      // across the available width, allowing extra context on portrait screens.
+      const pixels = Math.min(w,h*1.65) * (activeView.lens_mm || 35) / 36;
+      lens.fov = T.MathUtils.radToDeg(2*Math.atan(innerHeight/(2*pixels)));
+    } else {
+      const size = Math.max(...selected.size_wh, selected.height || 0, 18);
+      camera.zoom = Math.min(controls.maxZoom, 2*camera.right*Math.min(w,h)/innerWidth/(size*1.65));
+    }
+    camera.setViewOffset(innerWidth,innerHeight,(innerWidth-left-right)/2,(innerHeight-top-bottom)/2,innerWidth,innerHeight);
   }
   function resize() {
     renderer.setSize(innerWidth,innerHeight,false);
     const aspect = innerWidth/innerHeight;
     const width = span*Math.max(1.09, .88*aspect);
-    Object.assign(camera, {left:-width/2, right:width/2, top:width/2/aspect, bottom:-width/2/aspect});
-    frameSides();
+    Object.assign(ortho, {left:-width/2, right:width/2, top:width/2/aspect, bottom:-width/2/aspect});
+    frameSelection();
     camera.updateProjectionMatrix();
     draw();
   }
   const sides = $('#sides');
+  const popular = $('#popular');
   function focus(b, index=0) {
     const group = views.get(b?.id) || [];
     const view = group[index];
@@ -410,28 +568,37 @@ async function start() {
     Array.from(sides.children).forEach((btn,i)=>btn.setAttribute('aria-pressed',String(i===index)));
     selected = b;
     document.body.classList.toggle("focused", Boolean(b));
-    const target = b ? new T.Box3().setFromObject(targets.get(b.id)).getCenter(new T.Vector3()) : center.clone();
-    // Place the gate below centre so the axial view includes the hall rather than
-    // reserving a third of the screen for the empty space outside the model.
-    if (b?.stone_wh) target.z -= b.size_wh[0]*.42;
-    const angles = {library:[1,.37,.64], auditorium:[.28,.33,1], gate:[0,.27,1], track:[.68,.98,1], arc:[-1,.36,.66]};
-    let dir = b ? angles[b.template] || [.36,.75,1] : [-.42,.98,1];
-    if (group.length > 1 && view.eye) {
-      // Match the rendered side, but stay above the neighbouring buildings in the orbit view.
-      const x = view.eye[0]-b.xy[0], y = view.eye[1]-b.xy[1];
-      dir = [x, Math.hypot(x,y)*(entryView ? .175 : .37), -y];
+    activeView = view;
+    const guard = view?.name === 'SouthGuard' || view?.name === 'SouthGuardEast';
+    // Use the actual eye as well as the target: a distant orthographic ray
+    // through an entrance can be blocked by unrelated foreground buildings.
+    const posed = view?.eye && view.target && (!lite || view.level === false);
+    camera = controls.object = posed ? lens : ortho;
+    controls.maxPolarAngle = posed ? Math.PI*.56 : Math.PI*.48;
+    controls.zoomToCursor = !posed;
+    camera.zoom = 1;
+    if (posed) {
+      const xyz = ([x,y,z]) => new T.Vector3(x,z,-y);
+      controls.target.copy(xyz(view.target));
+      camera.position.copy(xyz(view.eye));
+    } else {
+      const target = b ? new T.Box3().setFromObject(targets.get(b.id)).getCenter(new T.Vector3()) : center;
+      let dir = b ? [.36,.75,1] : [-.42,.98,1];
+      // The massing model lacks entrance detail. Keep its bearing but look down.
+      if (view?.eye && view.target) {
+        const x = view.eye[0]-view.target[0], z = view.target[1]-view.eye[1];
+        dir = [x,Math.hypot(x,z)*.7,z];
+      }
+      camera.position.set(...dir).normalize().multiplyScalar(span*2).add(target);
+      controls.target.copy(target);
     }
-    camera.position.set(...dir).normalize().multiplyScalar(span*2).add(target);
-    controls.target.copy(target);
-    const extent = b ? Math.max(...b.size_wh,b.height || 0,44) * (b.template === 'arc' ? .64 : 1) : span;
-    const scale = b?.stone_wh ? 1.12 : entryView ? 1.19 : view ? 1.64 : 2.2;
-    camera.zoom = b ? Math.min(controls.maxZoom, 2*camera.right/(extent*scale),
-                               2*camera.top/(extent*(b.template==='gate' ? .85 : scale))) : 1;
     camera.updateProjectionMatrix();
     controls.update();
     if (!b) frameCampus();
     for (const button of nav.children) button.setAttribute('aria-pressed',String(button.value === (b?.id || '')));
+    nav.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
     info.hidden = !b;
+    popular.hidden = Boolean(b) || !popular.childElementCount;
     if (b) {
       detail.hidden = !view;
       if (view) {
@@ -443,19 +610,28 @@ async function start() {
       $('#info h2').textContent = b.name || b.id;
       const ground = ['courts','track','gate'].includes(b.template);
       const metric = ground ? b.size_wh.map(Math.round).join(' × ') : Math.round(b.height || 18);
-      $('#info p').textContent = b.stone_wh ? `校名石宽约 ${Math.round(b.stone_wh[0])} 米 · 估算` : ground ? `场地约 ${metric} 米` : `模型高度约 ${metric} 米`;
+      $('#info p').textContent = guard ? '南门 · '+view.tab :
+        b.stone_wh ? `校名石宽约 ${Math.round(b.stone_wh[0])} 米 · 估算` :
+        ground ? `模型范围约 ${metric} 米` : `模型高度约 ${metric} 米`;
+      const note = [b.basis && '建模依据：'+b.basis, guard ? '门卫为示意，非现场照片' : '',
+        ['Science','EastGate'].includes(view?.name) ? '东区新楼仅示意体量，交付状态待核' : ''].filter(Boolean).join('。');
+      $('#basis').textContent = note;
+      $('#basis').hidden = !note;
+      $('#evidence').textContent = note;
+      $('#preview').textContent = view?.caption || b.name;
+      info.scrollTop = 0;
     }
     results.hidden = true;
     input.value = '';
     input.blur();
-    frameSides();
+    frameSelection();
     if (entryView !== wasEntry) lighting();
     draw();
   }
-  function featureButton(b, extra=false) {
+  function featureButton(b, extra=false, index=0) {
     const btn = document.createElement('button');
     const label = b ? b.name || b.id : '全校';
-    const short = {'滨江大礼堂':'大礼堂','大学生活动中心':'活动中心','主体育场':'体育场'}[label];
+    const short = {'西大门':'西门','滨江大礼堂':'大礼堂','大学生活动中心':'活动中心','主体育场':'体育场'}[label];
     if (!extra && short) {
       btn.setAttribute('aria-label', label);
       const longName = document.createElement('span'), shortName = document.createElement('span');
@@ -471,17 +647,46 @@ async function start() {
       kind.textContent = categories[b.cat] || '设施';
       btn.append(kind);
     }
-    btn.onclick = () => focus(b);
+    btn.onclick = () => focus(b,index);
     return btn;
   }
-  nav.append(featureButton(), ...features.filter(b=>b.tier==='hero').map(b=>featureButton(b)));
-  const normalize = s => s.toLowerCase().trim().replaceAll('拾壹','11').replaceAll('拾','10')
-    .replace(/[壹贰叁肆伍陆柒捌玖]/g, c => '壹贰叁肆伍陆柒捌玖'.indexOf(c)+1);
+  nav.append(featureButton(), ...features.filter(b=>b.tier==='hero' || b.template==='gate').map(b=>featureButton(b)));
+  for (const [id,label] of [['QINXUE','勤学楼'],['MEI_FOOD','梅园全景'],['SCI_EDU','科教中心'],['GYM','体育馆']]) {
+    const b = features.find(b=>b.id===id);
+    if (!b || !views.has(id)) continue;
+    const btn = featureButton(b);
+    btn.textContent = label;
+    popular.append(btn);
+  }
+  const normalize = s => s.normalize('NFKC').toLowerCase().replace(/[\s·→]/g,'')
+    .replace(/拾壹|十一/g,'11').replace(/[拾十]/g,'10')
+    .replace(/[壹贰叁肆伍陆柒捌玖一二三四五六七八九]/g,c=>'壹贰叁肆伍陆柒捌玖一二三四五六七八九'.indexOf(c)%9+1)
+    .replace(/南大门/g,'南门').replace(/保安室?|门卫室|值班室|岗亭|门岗/g,'门卫').replace(/宿舍/g,'学生公寓');
   function search() {
     const q = normalize(input.value);
-    const matches = features.filter(b=>[b.name,b.short_name,b.id,...(views.get(b.id) || []).map(v=>v.caption)]
-      .some(s=>s && normalize(s).includes(q)));
-    results.replaceChildren(...matches.map(b=>featureButton(b,true)));
+    // A tab/caption can identify a different shot of the same building.
+    const rank = values => Math.min(Infinity,...values.filter(Boolean).map(normalize)
+      .map(s=>s===q ? 0 : s.startsWith(q) ? 1 : s.includes(q) ? 2 : Infinity));
+    const matches = [];
+    for (const b of features) {
+      const group = views.get(b.id) || [];
+      const names = [b.name,b.short_name,b.id,...(b.aliases || []),...(aliases[b.id] || [])];
+      const building = rank(names);
+      const add = (score,i,label) => {
+        const btn = featureButton(b,true,i);
+        btn.firstChild.textContent = label;
+        matches.push({score,btn});
+      };
+      if (building < Infinity) add(building,0,b.name);
+      group.forEach((v,i)=>{
+        const score = rank([v.caption,v.tab,v.name,v.tab && b.name+v.tab,...(viewAliases[v.name] || [])]);
+        if (score === Infinity || (building <= score && (q || !i))) return;
+        add(score,i,v.caption || v.tab || b.name);
+      });
+    }
+    matches.sort((a,b)=>a.score-b.score);
+    results.replaceChildren(...matches.map(m=>m.btn));
+    results.scrollTop = 0;
     if (!matches.length) {
       const hint = document.createElement('p');
       hint.textContent = '没有匹配的地点，请换个关键词';
@@ -510,7 +715,11 @@ async function start() {
     if (hit) focus(features.find(b=>b.id === hit.object.userData.pickId));
   });
   function zoom(factor) {
-    camera.zoom = T.MathUtils.clamp(camera.zoom*factor,controls.minZoom,controls.maxZoom);
+    if (camera === lens) {
+      const distance = T.MathUtils.clamp(controls.getDistance()/factor,controls.minDistance,controls.maxDistance);
+      camera.position.sub(controls.target).setLength(distance).add(controls.target);
+      controls.update();
+    } else camera.zoom = T.MathUtils.clamp(camera.zoom*factor,controls.minZoom,controls.maxZoom);
     camera.updateProjectionMatrix();
     draw();
   }

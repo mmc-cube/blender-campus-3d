@@ -1,6 +1,6 @@
 """Run after a --web build: python tests/viewer_smoke.py build/index.html."""
 
-import sys
+import argparse
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -26,55 +26,109 @@ def check(browser, path, width, height):
         "el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}))"
     )
     expect(search).to_have_value("南门")
-    search.fill("李园11号")
-    search.press("Enter")
-    expect(page.get_by_role("heading", name="李园拾壹号")).to_be_visible()
-    expect(page.get_by_role("button", name="查看近景")).to_be_hidden()
-    page.get_by_role("button", name="关闭建筑信息").click()
-    page.get_by_role("button", name="图书馆", exact=True).click()
-    expect(page.get_by_role("heading", name="图书馆")).to_be_visible()
-    search.fill("图书馆入口")
-    search.press("Enter")
-    side = page.get_by_role("button", name="主入口")
-    expect(side).to_have_attribute("aria-pressed", "true")
-    page.get_by_role("button", name="查看近景").click()
-    expect(page.get_by_role("dialog", name="图书馆入口")).to_be_visible()
-    assert page.locator("#picture img").evaluate(
-        "async img=>{await img.decode();return img.naturalWidth>0}"
-    )
-    page.get_by_role("button", name="关闭近景").click()
-    entry_frame = page.locator("canvas").screenshot()
-    page.get_by_role("button", name="临湖面").click()
-    expect(side).to_have_attribute("aria-pressed", "false")
-    assert page.locator("canvas").screenshot() != entry_frame, "View did not turn"
-    page.get_by_role("button", name="查看近景").click()
-    expect(page.get_by_role("dialog", name="图书馆与明湖")).to_be_visible()
-    closeup = page.get_by_role("button", name="缩放近景")
-    assert closeup.evaluate(
-        "async img => { await img.decode(); return img.naturalWidth > 0 }"
-    )
-    closeup.click()
-    expect(closeup).to_have_attribute("aria-pressed", "true")
-    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-    page.keyboard.press("Escape")
-    expect(page.get_by_role("dialog")).to_be_hidden()
-    expect(page.get_by_role("heading", name="图书馆")).to_be_visible()
-    for query, caption in (
-        ("ACTIVITY", "大学生活动中心"),
-        ("李园4号", "李园学生公寓"),
-        ("SOUTH_GATE", "南门中轴"),
-        ("HALL", "滨江大礼堂"),
-        ("TRACK_E", "主体育场与看台"),
-    ):
+
+    search.fill("南门门卫")
+    expect(page.locator("#results button")).to_have_count(2)
+    expect(page.locator("#results")).to_contain_text("西侧门卫")
+    expect(page.locator("#results")).to_contain_text("东侧门卫")
+
+    def locate(query, name):
         search.fill(query)
         search.press("Enter")
-        expect(page.locator("#sides")).to_be_hidden()
+        expect(page.locator("#info h2")).to_have_text(name)
+        expect(page.locator("#results")).to_be_hidden()
+        assert page.evaluate("""() => {
+            const box = s => document.querySelector(s).getBoundingClientRect();
+            return box('#info').bottom <= box('nav').top &&
+                   box('#info').right <= box('aside').left &&
+                   box('#info').top > box('#search').bottom;
+        }"""), query
+
+    def frame():
+        # Only compare the model, not the changing captions and controls.
+        return page.screenshot(
+            clip={
+                "x": width // 2 - 80,
+                "y": height // 2 - 120,
+                "width": 160,
+                "height": 140,
+            }
+        )
+
+    for query, name, basis in (
+        ("李园11号", "李园拾壹号", ""),
+        ("梅园三号", "梅园叁号", "施工照"),
+        ("科教南区", "科教中心南区", "东翼接缝及立面待核"),
+        ("智能制造实训中心", "智能制造工程实训中心", "立面及交付待核"),
+        ("协同创新", "协同创新中心", "交付状态待核"),
+        ("桃园运动馆", "桃园运动馆", "立面待核"),
+    ):
+        locate(query, name)
+        expect(page.locator("#detail")).to_be_hidden()
+        if basis:
+            expect(page.locator("#basis")).to_contain_text(basis)
+    page.get_by_role("button", name="关闭建筑信息").click()
+    page.locator("#popular").get_by_text("梅园全景").click()
+    expect(page.locator("#preview")).to_have_text("梅园餐厅与学生公寓")
+    overview = frame()
+    page.locator("#sides").get_by_text("餐厅入口").click()
+    expect(page.locator("#preview")).to_have_text("梅园餐厅入口")
+    assert frame() != overview
+    before = frame()
+    page.locator("#plus").click()
+    assert frame() != before, "3D zoom did not change the entrance view"
+    page.locator("#minus").click()
+
+    images = set()
+    library_frames = set()
+    for query, name, caption, tab, evidence in (
+        ("图书馆入口", "图书馆", "图书馆入口", "主入口", ""),
+        ("临湖面", "图书馆", "图书馆与明湖", "临湖面", ""),
+        ("通往勤学楼", "图书馆", "图书馆至勤学楼", "通往勤学楼", "室内连通待核"),
+        ("南大门", "南门", "南门中轴", "中轴", "人物示意"),
+        ("南门西侧保安室", "南门", "南门西侧门卫", "西侧门卫", "非现场照片"),
+        ("东侧门卫室", "南门", "南门东侧门卫", "东侧门卫", "非现场照片"),
+        ("西门", "西大门", "西大门", "", "尺寸为估算"),
+        ("东大门", "东门", "东门与实训中心", "", "开放情况"),
+        ("梅园食堂入口", "梅园餐厅", "梅园餐厅入口", "餐厅入口", "朝向为示意"),
+        ("梅园全景", "梅园餐厅", "梅园餐厅与学生公寓", "梅园全景", "实拍"),
+        ("东门新楼", "科教中心北区", "科教中心与东门新楼", "", "立面未核实"),
+        ("勤学楼", "勤学楼", "勤学楼", "", ""),
+        ("体育馆", "体育馆", "体育馆", "", "双馆"),
+        ("桃园操场", "桃园田径场", "桃园田径场与运动馆", "", "影像"),
+        ("主看台", "主看台", "主体育场看台", "", ""),
+        ("ACTIVITY", "大学生活动中心", "大学生活动中心", "", ""),
+        ("李园4号", "李园肆号", "李园学生公寓", "", ""),
+        ("HALL", "滨江大礼堂", "滨江大礼堂", "", ""),
+        ("TRACK_E", "主体育场", "主体育场与看台", "", "第八道"),
+    ):
+        locate(query, name)
+        if name == "图书馆":
+            library_frames.add(frame())
+        if tab:
+            expect(page.locator('#sides [aria-pressed="true"]')).to_have_text(tab)
+        else:
+            expect(page.locator("#sides")).to_be_hidden()
         page.get_by_role("button", name="查看近景").click()
-        expect(page.locator("#caption")).to_have_text(caption)
+        expect(page.get_by_role("dialog", name=caption, exact=True)).to_be_visible()
+        expect(page.locator("#picture footer")).to_contain_text("非实景")
+        if evidence:
+            expect(page.locator("#evidence")).to_contain_text(evidence)
+            expect(page.locator("#basis")).to_contain_text(evidence)
+        closeup = page.get_by_role("button", name="缩放近景")
         assert closeup.evaluate(
             "async img=>{await img.decode();return img.naturalWidth>0}"
         )
-        page.get_by_role("button", name="关闭近景").click()
+        images.add(closeup.evaluate("img=>img.src"))
+        if tab == "主入口":
+            closeup.click()
+            expect(closeup).to_have_attribute("aria-pressed", "true")
+            page.keyboard.press("Escape")
+        else:
+            page.get_by_role("button", name="关闭近景").click()
+        expect(page.locator("#picture")).to_be_hidden()
+    assert len(images) == 19
+    assert len(library_frames) == 3
     page.get_by_role("combobox", name="光照").select_option(label="夜景")
     expect(page.locator("body")).to_have_attribute("data-mode", "夜景")
     for label in ("放大", "缩小", "地图"):
@@ -98,14 +152,17 @@ def check(browser, path, width, height):
     print(width, height, "offline OK")
 
 
-def portfolio(browser, path, width, height):
+def portfolio(browser, path, width, height, downloads=None):
     page = browser.new_page(
         viewport={"width": width, "height": height},
         offline=True,
         java_script_enabled=False,
     )
     page.goto(path.as_uri())
-    assert page.locator(".work").count() == 9
+    shots = page.locator('a[href^="renders/detail_"]').evaluate_all(
+        "links=>links.map(a=>a.getAttribute('href'))"
+    )
+    assert len(set(shots)) == 21, shots
     expect(page.locator('a[href="renders/detail_LibraryEntry.png"]')).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
     assert page.evaluate(
@@ -113,7 +170,12 @@ def portfolio(browser, path, width, height):
     )
     for link in page.locator("a[href]").all():
         href = link.get_attribute("href")
-        assert (path.parent / href).is_file(), href
+        root = (
+            downloads
+            if downloads and href.endswith((".blend", ".glb"))
+            else path.parent
+        )
+        assert (root / href).is_file(), href
     page.get_by_role("link", name="进入三维导览").click()
     expect(page.locator("#flat")).to_be_visible()
     page.close()
@@ -134,18 +196,34 @@ def lesson(browser, path, width, height):
         assert card.locator("img").evaluate("im=>im.complete && im.naturalWidth>0")
         card.locator("div a").click()
         expect(page).to_have_url(path.as_uri() + f"#shot-{(i + 1) % cards.count() + 1}")
+    page.get_by_role("link", name="查看建模说明").click()
+    expect(page).to_have_url(path.with_name("00_作品导览.html").as_uri() + "#resources")
+    expect(page.locator("#resources")).to_be_in_viewport()
     page.close()
     print(width, height, "lesson OK")
 
 
 if __name__ == "__main__":
-    path = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("page", type=Path)
+    parser.add_argument(
+        "--downloads",
+        type=Path,
+        help="Check linked model files in a separate build tree",
+    )
+    args = parser.parse_args()
+    path = args.page.resolve()
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
+        browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
         for viewport in ((390, 844), (1440, 900)):
             check(browser, path, *viewport)
             if path.with_name("00_课堂演示.html").is_file():
                 lesson(browser, path.with_name("00_课堂演示.html"), *viewport)
             if path.with_name("00_作品导览.html").is_file():
-                portfolio(browser, path.with_name("00_作品导览.html"), *viewport)
+                portfolio(
+                    browser,
+                    path.with_name("00_作品导览.html"),
+                    *viewport,
+                    downloads=args.downloads,
+                )
         browser.close()

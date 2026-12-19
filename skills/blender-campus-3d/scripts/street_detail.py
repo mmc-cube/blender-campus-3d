@@ -24,41 +24,77 @@ def oval(m, x, y, z, rx, ry, rz, mat, sides=9, rough=0):
     m.add(verts, faces, mat)
 
 
-def border(m, shrubs, x, y, z, length, angle, variant=0):
-    """Seat-height stone kerb, groundcover, clipped shrubs and a lower flowering ribbon."""
+def border(m, shrubs, x, y, z, length, angle, variant=0, *, width=1.91, trimmed=False):
+    """Stepped granite planter kerb over dark shadow plinth, mulch bed and layered plantings."""
     rng = Random(round(x * 622 + y))
     dark = material("Basalt", "292827", 0.32, 0.22)
-    plants = [material("Plant_" + s, s, 0.87) for s in ("405924", "6a8135", "8d9e28", "536414", "96412e")]
-    bloom = material("Petals_Red", "ca382e") if variant % 2 else material("Petals_Yellow", "e4b629")
+    granite = material("Granite", "e7cebb", 0.56)
+    mulch = material("Planter_Mulch", "42362a", 0.92)
+    hedge = material("Boxwood_Trim", "4b6622", 0.88)
+    plants = [
+        material("Plant_" + s, s, 0.87)
+        for s in ("3f5823", "6a8135", "8d9e28", "536414", "96412e")
+    ]
+    bloom = (
+        material("Petals_Red", "ca382e")
+        if variant % 2
+        else material("Petals_Yellow", "e4b629")
+    )
     co, si = math.cos(math.radians(angle)), math.sin(math.radians(angle))
-    m.box(x, y, z, length, 1.91, 0.22, dark, angle)
-    m.box(x, y, z + 0.22, length - 0.21, 1.76, 0.29, plants[0], angle)
+    # Seated flush at z: recessed basalt plinth + stepped warm granite kerb + organic mulch bed.
+    m.box(x, y, z, length, width, 0.075, dark, angle)
+    m.box(x, y, z + 0.075, length + 0.05, width + 0.05, 0.165, granite, angle)
+    m.box(x, y, z + 0.20, length - 0.22, width - 0.22, 0.09, mulch, angle)
+
+    if trimmed:
+        # Crisp continuous trimmed rectangular boxwood border (e.g. front of Hall per 34.jpg).
+        m.box(x, y, z + 0.27, length - 0.28, width - 0.38, 0.56, hedge, angle)
+        count = max(3, round(length / 0.82))
+        for j in range(count):
+            p = (j + 0.5 - count / 2) * (length - 0.45) / count
+            u, v = x + p * co, y + p * si
+            radii = (0.58, (width - 0.34) * 0.46, 0.36)
+            shrubs.append(((u, v, z + 0.56), radii, "405924" if j % 2 else "536414"))
+        return
+
     count = max(2, round(length / 0.79))
+    q_span = width * 0.22
     for j in range(count):
-        p = (j + 0.5 - count / 2) * length / count
-        for q in (-0.51, 0.32):
+        p = (j + 0.5 - count / 2) * (length - 0.36) / count
+        for q in (-q_span, q_span * 0.75):
             u, v = x + p * co - q * si, y + p * si + q * co
             large = q > 0 and 1 < j < count - 1 and j % 4 == 2
-            size = rng.uniform(0.77, 1.23) if large else rng.uniform(0.26, 0.45)
+            size = rng.uniform(0.74, 1.18) if large else rng.uniform(0.25, 0.44)
             mat = rng.choice(plants) if q > 0 else plants[variant % 3 + 1]
-            radii = (size * 0.7 + 0.25, size * 0.69 + 0.19, size * 0.77)
-            shrubs.append(((u, v, z + 0.39 + size * 0.31), radii, mat.name.split("_")[1]))
-            oval(m, u, v, z + 0.39 + size * 0.31, *(v * 0.93 for v in radii), mat, 8, 0.08)
+            radii = (size * 0.68 + 0.24, min(width * 0.36, size * 0.65 + 0.18), size * 0.74)
+            shrubs.append(
+                ((u, v, z + 0.36 + size * 0.28), radii, mat.name.split("_")[1])
+            )
+            oval(
+                m,
+                u,
+                v,
+                z + 0.36 + size * 0.28,
+                *(val * 0.92 for val in radii),
+                mat,
+                8,
+                0.08,
+            )
             if q < 0:
-                for k in range(5):
-                    a = p + rng.uniform(-0.34, 0.34)
-                    b = q + rng.uniform(-0.21, 0.21)
+                for _ in range(5):
+                    a = p + rng.uniform(-0.32, 0.32)
+                    b = q + rng.uniform(-0.18, 0.18)
                     oval(
                         m,
                         x + a * co - b * si,
                         y + a * si + b * co,
-                        z + 0.39 + size * 1.083,
-                        0.083,
-                        0.083,
-                        0.074,
+                        z + 0.36 + size * 1.02,
+                        0.082,
+                        0.082,
+                        0.072,
                         bloom,
                         5,
-                        0.23,
+                        0.22,
                     )
 
 
@@ -80,12 +116,15 @@ def bench(m, x, y, z, angle):
         )
 
     for s in (-1, 1):
-        slat(0.88 * s, 0, 0, 0.15, 0.49, 0.39, steel)
-        slat(0.88 * s, 0.26, 0.34, 0.063, 0.074, 0.51, steel)
+        slat(0.88 * s, 0, 0, 0.14, 0.48, 0.39, steel)
+        slat(0.88 * s, 0.25, 0.36, 0.062, 0.072, 0.51, steel)
+        # Slim side armrest bar for refined human-scale silhouette.
+        slat(1.06 * s, 0.02, 0.56, 0.055, 0.44, 0.045, steel)
+        slat(1.06 * s, -0.17, 0.39, 0.052, 0.052, 0.18, steel)
     for k in range(5):
-        slat(0, k * 0.104 - 0.21, 0.39, 2.23, 0.09, 0.065, wood)
+        slat(0, k * 0.104 - 0.21, 0.39, 2.23, 0.088, 0.060, wood)
     for k in range(3):
-        slat(0, 0.224, 0.56 + k * 0.11, 2.23, 0.057, 0.094, wood)
+        slat(0, 0.224, 0.56 + k * 0.11, 2.23, 0.054, 0.092, wood)
 
 
 def lantern(m, x, y, z, h):
@@ -99,7 +138,10 @@ def lantern(m, x, y, z, h):
             m.box(x + s * 0.22, y + t * 0.22, z + 0.82, 0.092, 0.092, h - 0.82, frame)
 
     def square(r, top):
-        return [(x + r * u, y + r * v, z + top) for u, v in [(-1, -1), (1, -1), (1, 1), (-1, 1)]]
+        return [
+            (x + r * u, y + r * v, z + top)
+            for u, v in [(-1, -1), (1, -1), (1, 1), (-1, 1)]
+        ]
 
     m.loft(square(0.28, h), square(0.81, h + 0.44), frame)
     m.box(x, y, z + h + 0.44, 1.69, 1.69, 0.076, metal)
@@ -112,7 +154,9 @@ def pedestrian(m, x, y, z, heading, seed):
     s = rng.uniform(0.92, 1.045)
     skin = material("Skin", "c79574")
     hair = material("Hair", "221e1b")
-    top = rng.choice([material("Jacket_" + c, c) for c in ("e7e3dc", "344351", "962f26", "607487", "ae9364")])
+    top = rng.choice(
+        [material("Jacket_" + c, c) for c in ("e7e3dc", "344351", "962f26", "607487", "ae9364")]
+    )
     jeans = material("Denim", "263342")
     shoes = material("Trainer", "eceae5")
 
@@ -131,7 +175,14 @@ def pedestrian(m, x, y, z, heading, seed):
         foot = (side * 0.11, 0.238 * side, 0.09)
         m.beam(p(0.089 * side, 0, 0.9), p(*knee), s * 0.147, jeans)
         m.beam(p(*knee), p(*foot), s * 0.114, jeans)
-        m.box(*p(0.11 * side, 0.238 * side + 0.053, 0), s * 0.121, s * 0.249, s * 0.091, shoes, heading)
+        m.box(
+            *p(0.11 * side, 0.238 * side + 0.053, 0),
+            s * 0.121,
+            s * 0.249,
+            s * 0.091,
+            shoes,
+            heading,
+        )
         elbow = (0.229 * side, -0.094 * side, 1.125)
         hand = (0.212 * side, -0.172 * side + 0.092, 0.901)
         m.beam(p(0.158 * side, 0, 1.362), p(*elbow), s * 0.108, top)

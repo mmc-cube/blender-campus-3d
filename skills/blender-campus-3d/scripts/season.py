@@ -1,4 +1,4 @@
-"""Two photographic lighting studies for additional landscape cameras."""
+"""Photographic lighting studies and shared procedural room-light shaders."""
 
 from math import cos, pi, sin
 
@@ -7,30 +7,114 @@ from geometry import linear
 from surfaces import packed_image
 
 
+def _set_leaf_color(mat, hex_color):
+    if not mat or not mat.node_tree:
+        return
+    rgba = (*linear(hex_color), 1.0)
+    tint = mat.node_tree.nodes.get("LeafTint")
+    if tint is not None and "Color" in tint.inputs:
+        tint.inputs["Color"].default_value = rgba
+    bsdf = next(
+        (n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"),
+        None,
+    )
+    if bsdf is not None:
+        bsdf.inputs["Base Color"].default_value = rgba
+
+
+def apply_window_glow(
+    mat,
+    *,
+    warm_color=(1.0, 0.62, 0.26, 1.0),
+    cool_color=(1.0, 0.84, 0.62, 1.0),
+    occupancy_min=0.32,
+    occupancy_max=0.80,
+    min_strength=0.03,
+    max_strength=1.55,
+    cell_scale=(0.24, 0.24, 1.0 / 4.575),
+):
+    """Per-room randomized warm/neutral interior glow with vertical ceiling gradient."""
+    if not mat or not mat.node_tree:
+        return
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    bsdf = next((n for n in nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if bsdf is None or "Emission Strength" not in bsdf.inputs:
+        return
+
+    pos = nodes.new("ShaderNodeNewGeometry")
+    scale = nodes.new("ShaderNodeVectorMath")
+    scale.operation = "MULTIPLY"
+    scale.inputs[1].default_value = cell_scale
+    quant = nodes.new("ShaderNodeVectorMath")
+    quant.operation = "FLOOR"
+    rnd_occ = nodes.new("ShaderNodeTexWhiteNoise")
+    rnd_occ.noise_dimensions = "3D"
+    power = nodes.new("ShaderNodeMapRange")
+    power.clamp = True
+    power.inputs["From Min"].default_value = occupancy_min
+    power.inputs["From Max"].default_value = occupancy_max
+    power.inputs["To Min"].default_value = min_strength
+    power.inputs["To Max"].default_value = max_strength
+    links.new(pos.outputs["Position"], scale.inputs[0])
+    links.new(scale.outputs[0], quant.inputs[0])
+    links.new(quant.outputs[0], rnd_occ.inputs["Vector"])
+    links.new(rnd_occ.outputs["Value"], power.inputs[0])
+
+    # Vary interior color temperature between cozy amber and neutral study lighting.
+    if "Emission Color" in bsdf.inputs:
+        temp_shift = nodes.new("ShaderNodeVectorMath")
+        temp_shift.operation = "ADD"
+        temp_shift.inputs[1].default_value = (17.3, -9.1, 4.7)
+        rnd_temp = nodes.new("ShaderNodeTexWhiteNoise")
+        rnd_temp.noise_dimensions = "3D"
+        col_mix = nodes.new("ShaderNodeMixRGB")
+        col_mix.inputs[1].default_value = warm_color
+        col_mix.inputs[2].default_value = cool_color
+        links.new(quant.outputs[0], temp_shift.inputs[0])
+        links.new(temp_shift.outputs[0], rnd_temp.inputs["Vector"])
+        links.new(rnd_temp.outputs["Value"], col_mix.inputs[0])
+        links.new(col_mix.outputs[0], bsdf.inputs["Emission Color"])
+
+    # Upper ceiling strip reads brighter than the lower sill and spandrel.
+    axes = nodes.new("ShaderNodeSeparateXYZ")
+    fraction = nodes.new("ShaderNodeMath")
+    fraction.operation = "FRACT"
+    shade = nodes.new("ShaderNodeMapRange")
+    shade.clamp = True
+    shade.inputs["From Min"].default_value = 0.30
+    shade.inputs["From Max"].default_value = 0.84
+    shade.inputs["To Min"].default_value = 0.35
+    shade.inputs["To Max"].default_value = 1.32
+    mix = nodes.new("ShaderNodeMath")
+    mix.operation = "MULTIPLY"
+    links.new(scale.outputs[0], axes.inputs[0])
+    links.new(axes.outputs[2], fraction.inputs[0])
+    links.new(fraction.outputs[0], shade.inputs[0])
+    links.new(shade.outputs[0], mix.inputs[0])
+    links.new(power.outputs[0], mix.inputs[1])
+    links.new(mix.outputs[0], bsdf.inputs["Emission Strength"])
+
+
 def autumn(proxies=False):
     if proxies:
-        # EEVEE uses the small meshes, not the Cycles canopy collection.
+        # EEVEE uses the small proxy meshes, not the Cycles canopy collection.
         for original, color in (
             ("53864a", "a33b13"),
-            ("659640", "d99a22"),
+            ("659640", "e2ae24"),
             ("85a545", "dd6236"),
             ("b8bc52", "ffd764"),
         ):
-            mat = bpy.data.materials.get("Leaf_" + original)
-            if mat:
-                bsdf = next(
-                    n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"
-                )
-                bsdf.inputs["Base Color"].default_value = (*linear(color), 1)
+            _set_leaf_color(bpy.data.materials.get("Leaf_" + original), color)
         return
-    # Each prototype has four leaf tones, from shaded to sunlit. Keep some evergreens.
+    # Six Jiangsu archetypes: keep Camphor (0) & Osmanthus (5) evergreen; turn
+    # Ginkgo (1) gold, Plane (2) amber-russet, Willow (3) olive-gold, Maple (4) crimson.
     for i, colors in enumerate(
         [
-            ["592419", "a33b13", "d25a18", "ed9e22"],
-            ["594116", "a9671b", "d99a22", "ffd764"],
             None,
-            ["4a211c", "8d2920", "bc3320", "dd6236"],
-            ["792c11", "a84912", "c47a28", "e79230"],
+            ["6b4e14", "b8861c", "e2ae24", "ffdb58"],
+            ["592816", "a54a18", "d4681c", "ef9e28"],
+            ["524c1a", "8f7e22", "c9a832", "ebd15c"],
+            ["481a18", "8e221a", "c22f1d", "e4562c"],
             None,
         ]
     ):
@@ -41,8 +125,7 @@ def autumn(proxies=False):
             continue
         leaves = [mat for mat in obj.materials if mat.name.startswith("Leaf_")]
         for mat, color in zip(leaves, colors):
-            bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-            bsdf.inputs["Base Color"].default_value = (*linear(color), 1)
+            _set_leaf_color(mat, color)
 
 
 def twilight(scene):
@@ -72,56 +155,45 @@ def twilight(scene):
     nt.links.new(clouds.outputs[0], tint.inputs[2])
     nt.links.new(tint.outputs[0], bg.inputs["Color"])
     nt.links.new(bg.outputs[0], out.inputs[0])
+
     for mat in bpy.data.materials:
-        if not mat.node_tree or not mat.name.startswith(
-            ("Glass_", "Lamp", "Sign_", "Library_Fascia")
-        ):
+        if not mat.node_tree:
             continue
-        if mat.name == "Glass_Smoke":
+        base_name = mat.name.split(".")[0]
+        if base_name in ("Glass_Smoke", "Balcony_Glass"):
             continue
-        nodes, links = mat.node_tree.nodes, mat.node_tree.links
-        bsdf = next(n for n in nodes if n.type == "BSDF_PRINCIPLED")
-        color = (1, 0.59, 0.225, 1) if mat.name != "Glass_Clear" else (1, 0.81, 0.58, 1)
-        bsdf.inputs["Emission Color"].default_value = color
-        strength = bsdf.inputs["Emission Strength"]
-        if not mat.name.startswith("Glass_"):
-            strength.default_value = 0.58 if mat.name == "Library_Fascia" else 8.2
+        if not base_name.startswith(("Glass_", "Lamp", "Sign_", "Library_Fascia")):
             continue
-        # Window groups light up independently instead of making every floor a solid ring.
-        pos = nodes.new("ShaderNodeNewGeometry")
-        scale = nodes.new("ShaderNodeVectorMath")
-        scale.operation = "MULTIPLY"
-        scale.inputs[1].default_value = (0.24, 0.24, 1 / 4.575)
-        quant = nodes.new("ShaderNodeVectorMath")
-        quant.operation = "FLOOR"
-        random = nodes.new("ShaderNodeTexWhiteNoise")
-        random.noise_dimensions = "3D"
-        power = nodes.new("ShaderNodeMapRange")
-        power.inputs["From Min"].default_value = 0.29
-        power.inputs["From Max"].default_value = 0.81
-        power.inputs["To Min"].default_value = 0.034
-        power.inputs["To Max"].default_value = 1.56
-        links.new(pos.outputs["Position"], scale.inputs[0])
-        links.new(scale.outputs[0], quant.inputs[0])
-        links.new(quant.outputs[0], random.inputs["Vector"])
-        links.new(random.outputs["Value"], power.inputs[0])
-        # A recessed upper strip is brighter than the sill and the spandrel.
-        axes = nodes.new("ShaderNodeSeparateXYZ")
-        fraction = nodes.new("ShaderNodeMath")
-        fraction.operation = "FRACT"
-        shade = nodes.new("ShaderNodeMapRange")
-        shade.inputs["From Min"].default_value = 0.33
-        shade.inputs["From Max"].default_value = 0.82
-        shade.inputs["To Min"].default_value = 0.37
-        shade.inputs["To Max"].default_value = 1.32
-        mix = nodes.new("ShaderNodeMath")
-        mix.operation = "MULTIPLY"
-        links.new(scale.outputs[0], axes.inputs[0])
-        links.new(axes.outputs[2], fraction.inputs[0])
-        links.new(fraction.outputs[0], shade.inputs[0])
-        links.new(shade.outputs[0], mix.inputs[0])
-        links.new(power.outputs[0], mix.inputs[1])
-        links.new(mix.outputs[0], strength)
+        bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is None:
+            continue
+        if not base_name.startswith("Glass_"):
+            bsdf.inputs["Emission Color"].default_value = (1.0, 0.62, 0.26, 1.0)
+            bsdf.inputs["Emission Strength"].default_value = (
+                0.55 if base_name == "Library_Fascia" else 8.2
+            )
+            continue
+        if base_name == "Glass_Clear":
+            apply_window_glow(
+                mat,
+                warm_color=(1.0, 0.78, 0.52, 1.0),
+                cool_color=(1.0, 0.88, 0.72, 1.0),
+                occupancy_min=0.28,
+                occupancy_max=0.80,
+                min_strength=0.04,
+                max_strength=1.58,
+            )
+        else:
+            apply_window_glow(
+                mat,
+                warm_color=(1.0, 0.58, 0.22, 1.0),
+                cool_color=(1.0, 0.76, 0.46, 1.0),
+                occupancy_min=0.29,
+                occupancy_max=0.81,
+                min_strength=0.034,
+                max_strength=1.56,
+            )
+
     if "library_light_ring" in scene:
         x, y, r = scene["library_light_ring"]
         for k in range(20):

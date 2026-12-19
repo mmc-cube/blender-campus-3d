@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<title>无锡学院 · 校园分镜课堂</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--bg:#10252b;--paper:#faf5ec;--gold:#ecc48f;--link:#9ed3c8;
+  background:var(--bg);color:var(--paper);font:16px/1.65 "Microsoft YaHei",system-ui,sans-serif;
+  --head:66px;scroll-padding-top:var(--head)}
+body,figure,button,h1,h2,p{margin:0}
+body{max-width:1880px;margin:auto;padding:0 4vw}
+header,nav,figcaption,summary{display:flex;align-items:center;gap:1.3rem}
+header{position:sticky;z-index:2;top:0;min-height:var(--head);background:var(--bg);justify-content:space-between}
+h1{font:600 clamp(17px,1.5vw,25px)/1.4 "Songti SC",SimSun,serif;letter-spacing:.05em}
+a{color:var(--link);text-underline-offset:.29em}nav a{text-decoration:none;font-size:15px;white-space:nowrap}
+a:hover,summary:hover{color:var(--gold)}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+section{position:relative;display:flex;align-items:center;min-height:calc(100vh - var(--head));min-height:calc(100svh - var(--head))}
+figure{min-width:0;width:100%}
+button{display:block;border:0;padding:0;cursor:zoom-in;background:transparent;width:100%;color:inherit}
+[role=img]{display:block;background:center/contain no-repeat var(--photo);aspect-ratio:8/5;width:100%}
+section [role=img]{max-height:calc(100vh - var(--head) - 96px);max-height:calc(100svh - var(--head) - 96px)}
+section figcaption{min-height:84px;margin-right:7em;font:500 clamp(22px,2.05vw,36px)/1.4 "Songti SC",SimSun,serif}
+.next{position:absolute;right:0;bottom:calc(50% - min(28.75vw, (100svh - var(--head) - 96px)/2) - 13px)}
+[popover]{display:none;inset:0;width:100vw;height:100vh;height:100dvh;max-width:none;max-height:none;padding:0;margin:0;border:0;background:#0a191e}
+[popover]:popover-open{display:block}
+[popover] button,[popover] [role=img]{height:100%;cursor:zoom-out}
+[popover]:after{content:"点击画面或按 Esc 返回";position:absolute;bottom:10px;right:14px;background:#10252bea;
+  font-size:13px;pointer-events:none;padding:5px 12px}
+h2{margin:1.6em 0 .5em;color:var(--gold);font-size:clamp(24px,2.3vw,36px);font-weight:600}
+p{max-width:54em}
+details{border-bottom:1px solid #52686c;margin-top:.8em}
+summary{cursor:pointer;padding:14px 0;color:var(--link);font-weight:600}
+summary:before{content:"＋"}details[open] summary:before{content:"−"}
+pre{background:#18353e;padding:20px;white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.8 Consolas,"Microsoft YaHei",monospace}
+.gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.5rem;margin:22px 0}
+.gallery figcaption{padding:.7rem 0;color:#e0ece7;font-size:14px}
+footer{padding:2rem 0 4rem;border-top:1px solid #52686c}
+@media(max-width:980px){.gallery{grid-template-columns:repeat(2,minmax(0,1fr))}nav{gap:.85em}nav a{font-size:14px}}
+@media(max-width:780px){:root{--head:96px}header{display:grid;align-content:center;gap:8px}nav{gap:12px;flex-wrap:wrap}
+  section{display:block;min-height:0;margin:12px 0 28px}
+  section figcaption{margin-right:0;min-height:58px;font-size:20px}
+  .next{position:static;font-size:14px}.gallery{gap:1rem}nav a{font-size:13px}}
+@media(max-width:550px){.gallery{grid-template-columns:1fr}nav{gap:6px 12px}h1{font-size:18px}}
+@media(max-height:490px) and (min-width:650px){:root{--head:46px}header{display:flex}h1{font-size:15px}
+  section figcaption{font-size:18px;min-height:56px}section [role=img]{max-height:calc(100svh - 108px)}}
+@media print{header{position:static}nav,.next{display:none}section{break-after:page}figure{break-inside:avoid}*{print-color-adjust:exact}}
+</style>
+<header>
+  <h1>无锡学院 · AI 应用与创新实践</h1>
+  <nav aria-label="课堂导航">
+    <a href="#shot-1">开场</a><a href="#practice">分镜练习</a><a href="#views">看校园</a>
+    <a href="index.html">三维</a><a href="lite.html">轻量</a><a href="maps/2d_map_labeled.png">地图</a>
+  </nav>
+</header>
+<main>
+<!--SHOTS-->
+<article id="practice">
+  <h2>从一句要求到一组镜头</h2>
+  <p>先让同学用普通聊天模型把练习写成 JSON，再核对镜头的地点、顺序和光照。为了让不同回答可比，校园使用同一份蓝图，模型只负责选镜头。你会用什么条件拦下一个格式正确、地点却错了的回答？</p>
+  <p><a href="01_核对豆包分镜.html">粘贴回答并核对中轴题 →</a>　仅本机校验，不会调用豆包或现场渲染。</p>
+  <details><summary>课堂练习：复制题目，发送到豆包普通聊天</summary><pre><!--PROMPT--></pre></details>
+  <details><summary>本次播放的分镜数据</summary><p>这是交给本机渲染器的数据，不是特定模型的调用或实测证明。本次播放的分镜可与练习不同。</p><pre><!--PLAN--></pre></details>
+</article>
+<article id="views">
+  <h2>换一个角度看校园</h2>
+  <p>先看主入口和临湖面，再从上方看图书馆到勤学楼的地面路线。影像能证明屋顶和院落，却不能证明某一层可以直接通行。图中浅色新楼仅表示体量，门卫人物为比例示意。所有画面均为教学渲染，并非照片。</p>
+  <div class="gallery"><!--GALLERY--></div>
+</article>
+</main>
+<footer><a href="#shot-1">回到开场 ↑</a>　·　点击画面放大，按 Esc 返回。三维和地图需要保留随身包中的对应文件。</footer>
+</html>

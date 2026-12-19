@@ -8,9 +8,9 @@ from collections import defaultdict
 import bmesh
 import bpy
 from geometry import Mesh, material, offset_path
-from layout import boundary, outlines
-from public_space import lamps, planters, plaza_detail
-from waterfront import bridge, crosswalks, pergola_arc, shoreline
+from layout import basins, boundary, outlines, quay_profile
+from public_space import lakefront, lamps, planters, plaza_detail
+from waterfront import bridge, crosswalks, pergola_arc, planted_edge, shoreline
 
 
 def base(data, col):
@@ -19,16 +19,22 @@ def base(data, col):
     m = Mesh()
     m.prism(edge, z - 10, 7, material("Base_Slate", "415563"))
     m.prism(edge, z - 3, 0.58, material("Base_Brass", "d3ab6c"))
+    m.line(edge, 1.1, 0.04, material("Edging", "eee6cc"), True, base=0)
+    # Do not feed the plinth's overlapping courses to the difference solver.
+    m.link("Campus_Plinth", col)
+    m = Mesh()
     m.prism(edge, z - 2.42, 2.42 - z, material("Lawn", "97b66c", 0.92))
-    m.line(edge, 1.1, 0.04, material("Edging", "eee6cc"), True)
     terrain = m.link("Campus_Base", col)
     # z_min is a scene bound, not a ground elevation. Cut out sunken fields
     # instead of suspending every other building above a lowered base.
-    for b in data["buildings"]:
-        level = b.get("ground_z", 0)
-        if level >= 0:
-            continue
-        for ring in outlines(b):
+    cuts = [
+        (b.get("ground_z", 0), outlines(b))
+        for b in data["buildings"]
+        if b.get("ground_z", 0) < 0
+    ]
+    cuts.extend((z - 0.23, [ring]) for z, ring in basins(data.get("waters", [])))
+    for level, rings in cuts:
+        for ring in rings:
             cutter = Mesh()
             cutter.prism(ring, level, 1 - level, material("Lawn", "97b66c"))
             obj = cutter.link("Excavation", col)
@@ -44,23 +50,59 @@ def base(data, col):
 def pave(data, col, detail):
     m = Mesh()
     shrubs = []
-    water = material("Water", "365653", 0.081, 0.39)
+    water = material("Water", "284c48", 0.05, 0.12)
     stone = material("Embankment", "f3e3c4")
-    for i, lake in enumerate(data.get("waters", [])):
+    lakes = data.get("waters", [])
+    bed = min([0] + [l["surface_z"] - 0.18 for l in lakes if "surface_z" in l])
+    for z, ring in basins(lakes):
+        m.prism(ring, z - 0.18, 0.18, water)
+    for i, lake in enumerate(lakes):
         shape = lake["points_xy"]
-        m.prism(shape, 0, 0.055 + i * 0.01, water)
-        m.line(shape, 0.69, 0.084 + i * 0.006, stone, True)
+        bottom = lake["surface_z"] - 0.18 if "surface_z" in lake else 0
+        if "surface_z" not in lake:
+            m.prism(shape, 0, 0.055 + i * 0.01, water)
+        z = 0.084 + i * 0.006
+        joins = sorted(lake.get("open_edges", []))
+        if not joins:
+            m.line(shape, 0.69, z, stone, True, base=bottom)
+        else:
+            # Keep shared water edges open instead of putting a kerb across a river.
+            for a, b in itertools.pairwise(joins + [joins[0] + len(shape)]):
+                bank = (shape + shape)[a + 1 : b + 1]
+                if len(bank) > 1:
+                    m.line(bank, 0.69, z, stone, base=bottom)
         if detail:
             shoreline(m, lake, shrubs)
     pave_mat = material("Plaza_Stone", "d9cbb8")
     for i, plaza in enumerate(data.get("plazas", [])):
         level = plaza.get("ground_z", 0) + 0.13 + i * 0.001
-        grass = plaza.get("style") == "lawn"
+        surface = pave_mat
+        if plaza.get("style") == "lawn":
+            surface = material("Lawn_Axis", "8bae52")
+        if plaza.get("style") == "gate_apron":
+            surface = material("Road_Asphalt", "65727b", 0.77)
+            level = 0.241
+        if "quay" in plaza:
+            poly = plaza["outline_xy"]
+            upper, _ = quay_profile(plaza)
+            lower = level - plaza["quay"]["drop"]
+            m.prism(poly, bed, lower - bed, surface)
+            m.line(poly, 0.48, lower + 0.012, stone, True, base=bed)
+            m.prism(upper, lower, level - lower, surface)
+            lakefront(m, plaza, level, stone, shrubs, detail)
+            if "planted_edge" in plaza["quay"]:
+                planted_edge(m, plaza, bed, level, shrubs, detail)
+            continue
+        foundation = bed if plaza.get("style") == "east_landing" else 0
         for poly in outlines(plaza):
-            m.prism(
-                poly, 0, level, material("Lawn_Axis", "8bae52") if grass else pave_mat
-            )
-            m.line(poly, 0.84, level + 0.012, stone, True)
+            m.prism(poly, foundation, level - foundation, surface)
+            if detail and plaza.get("style") == "east_landing":
+                # The roadway sits on the paved crossing. No gate arch or guard
+                # equipment guessed from the overhead image.
+                for a, b in itertools.pairwise(poly + [poly[0]]):
+                    if math.dist(a, b) > 30:
+                        m.beam((*a, level + 0.07), (*b, level + 0.07), 0.16, stone)
+            m.line(poly, 0.84, level + 0.012, stone, True, base=min(0, level))
         if detail:
             plaza_detail(m, plaza, level, stone, shrubs)
     road = material("Road_Asphalt", "65727b", 0.77)
@@ -72,7 +114,7 @@ def pave(data, col, detail):
             if b.get("template", "slab") != "slab" or b.get("ground_z", 0) != 0:
                 continue
             for j, ring in enumerate(outlines(b)):
-                m.line(ring, 5.24, 0.097 + j * 0.002, kerb, True)
+                m.line(ring, 5.24, 0.097 + j * 0.002, kerb, True, base=0)
                 m.line(
                     offset_path(ring, -2.49, True), 0.17, 0.113 + j * 0.002, stone, True
                 )
@@ -82,39 +124,135 @@ def pave(data, col, detail):
         if r.get("kind") != "walk"
         for a, b in itertools.pairwise(r["points_xy"])
     ]
+    gate_aprons = [
+        poly
+        for pl in data.get("plazas", [])
+        if pl.get("style") in ("south_entry", "gate_apron", "east_landing")
+        for poly in outlines(pl)
+    ]
     for r in data.get("roads", []):
         path, w, z = r["points_xy"], r.get("width", 10), r.get("ground_z", 0)
         walk = r.get("kind") == "walk"
         if walk:
-            m.line(path, w, z + 0.18, kerb)
-            if detail:
-                for a, b in r.get("bridges", []):
-                    bridge(m, path[a], path[b], w, z)
+            spans = r.get("bridges", [])
+            returning = not spans and path[-1] != path[0] and path[-1] in path[1:-3]
+            if returning:
+                m.returning_walk(path, w, z + 0.18, kerb, base=min(0, z))
+            else:
+                m.line(
+                    path, w, z + 0.18, kerb, base=min(0, z), gaps={a for a, _ in spans}
+                )
+                if detail and "terraced_edge" not in r:
+                    # Slim granite edging borders along walkways (leaves bridge gaps & returning loops clean).
+                    gap_set = {a for a, _ in spans}
+                    for side in (-1, 1):
+                        rim = offset_path(path, side * (w / 2 + 0.07))
+                        m.line(rim, 0.14, z + 0.188, stone, base=min(0, z), gaps=gap_set)
+            for a, b in spans:
+                midpoint = [(u + v) / 2 for u, v in zip(path[a], path[b])]
+                foot = min(
+                    [0]
+                    + [
+                        l["surface_z"] - 0.18
+                        for l in lakes
+                        if "surface_z" in l and inside(midpoint, l["points_xy"])
+                    ]
+                )
+                bridge(
+                    m,
+                    path[a],
+                    path[b],
+                    w,
+                    z,
+                    detail=detail,
+                    foot=foot,
+                    pickets=r.get("pickets", False),
+                )
+            if detail and "terraced_edge" in r:
+                # Curved stone courses inside the paved lakeside path, following
+                # the measured arc instead of a second guessed circular centre.
+                i, j = r["terraced_edge"]
+                bend = path[i : j + 1]
+                for k in range(4):
+                    edge = w / 2 + k * 0.63
+                    rim = offset_path(bend, -edge)
+                    inner = offset_path(bend, -edge - 0.62)
+                    m.prism(rim + inner[::-1], bed, 0.174 - k * 0.027 - bed, kerb)
+                    m.line(inner, 0.092, 0.178 - k * 0.027, stone)
             continue
-        m.line(path, w + 3, z + 0.205, kerb)
-        if detail:
-            for side in (-1, 1):
-                edge = offset_path(path, side * (w / 2 + 1.5))
-                for a, b in itertools.pairwise(edge if side == -1 else edge[::-1]):
-                    m.face([(*a, z), (*b, z), (*b, z + 0.205), (*a, z + 0.205)], kerb)
-        m.line(path, w, z + 0.237, road)
+        m.line(path, w + 3, z + 0.205, kerb, base=min(0, z))
+        m.line(path, w, z + 0.237, road, base=z + 0.205)
         if detail:
             crosswalks(m, r, z, line)
 
-            # Clip road paint and light poles at junctions, including T-junctions.
+            # Clip road paint, raised curbs and light poles at junctions, including T-junctions.
             def free(p, road=r):
+                if (
+                    road.get("approach")
+                    and math.dist(p, road["points_xy"][0]) < road["approach"]
+                ):
+                    return False
                 return not any(
                     other is not road and distance2(p, a, b) < gap
                     for other, a, b, gap in streets
                 )
 
+            # Precompute zebra crossing centres to drop raised curbs cleanly at pedestrian ramps.
+            crossing_pts = []
+            for seg_idx, metres in r.get("crossings", []):
+                ca, cb = path[seg_idx : seg_idx + 2]
+                clen = max(1e-6, math.hypot(cb[0] - ca[0], cb[1] - ca[1]))
+                crossing_pts.append(
+                    (
+                        ca[0] + (cb[0] - ca[0]) * metres / clen,
+                        ca[1] + (cb[1] - ca[1]) * metres / clen,
+                    )
+                )
+
+            def curb_free(p, road=r, crossings=crossing_pts, half_w=w / 2):
+                if not free(p, road):
+                    return False
+                if any(inside(p, poly) for poly in gate_aprons):
+                    return False
+                # Stay outside cross-street sidewalk zones too, not only carriageway edges.
+                if any(
+                    other is not road
+                    and distance2(p, a, b) < (other.get("width", 10) / 2 + 2.2) ** 2
+                    for other, a, b, _ in streets
+                ):
+                    return False
+                # Drop raised curbs neatly around crosswalks so pedestrian ramps stay flush.
+                ramp_r2 = (half_w + 3.6) ** 2
+                return not any(
+                    (p[0] - cx) ** 2 + (p[1] - cy) ** 2 < ramp_r2
+                    for cx, cy in crossings
+                )
+
+            lamp_runs = []
             for side in (-1, 1):
                 pts = offset_path(path, side * (w / 2 - 0.34))
                 for a, b in itertools.pairwise(pts):
                     for segment in clear_runs(a, b, free):
                         m.line(segment, 0.135, z + 0.257, line)
+                # Raised granite curbstone (z+0.320) & flanking pedestrian sidewalk (z+0.305)
+                # with skirts grounded all the way to min(0, z) (0 mm skirt gap anywhere).
+                walk_pts = offset_path(path, side * (w / 2 + 0.86))
+                curb_pts = offset_path(path, side * (w / 2 + 0.11))
+                for (wa, wb), (ka, kb) in zip(
+                    itertools.pairwise(walk_pts), itertools.pairwise(curb_pts)
+                ):
+                    for seg in clear_runs(wa, wb, curb_free):
+                        if math.dist(seg[0], seg[-1]) < 2.2:
+                            continue
+                        m.line(seg, 1.24, z + 0.305, kerb, base=min(0, z))
+                        lamp_runs.append((side, seg))
+                    for seg in clear_runs(ka, kb, curb_free):
+                        if math.dist(seg[0], seg[-1]) < 2.2:
+                            continue
+                        m.line(seg, 0.22, z + 0.320, stone, base=min(0, z))
             if w >= 7:
-                lamps(m, r, z + 0.21, free)
+                # Seat every cantilever streetlamp directly at exact raised sidewalk z + 0.305.
+                lamps(m, r, z + 0.305, free, runs=lamp_runs)
                 for j, ((x, y), (a, b)) in enumerate(itertools.pairwise(path)):
                     length = math.hypot(a - x, b - y)
                     for t in range(3, int(length) - 2, 7):
@@ -252,7 +390,23 @@ def tree_sites(data, seed=42):
         if math.sin(0.04 * u) + math.sin(0.055 * v) > 0.9 and rng.random() < 0.79:
             continue
         accept((u, v))
-    sites = [(u, v, 0) for group in trees.values() for u, v in group]
+    # Local canopy controls should not reseed unrelated roads or the north park.
+    sites = [
+        (u, v, 0)
+        for group in trees.values()
+        for u, v in group
+        if tree_scale(data, (u, v))
+    ]
+    # Preserve all procedural placements: add the photographed terrace
+    # plantings last, above the raised bed, not down on the water plane.
+    for i, plaza in enumerate(data.get("plazas", [])):
+        for angle in plaza.get("quay", {}).get("trees_deg", []):
+            t = math.radians(angle)
+            x, y = plaza["xy"]
+            w, d = plaza["size_wh"]
+            p = x + w * 0.43 * math.cos(t), y + d * 0.43 * math.sin(t)
+            if tree_scale(data, p):
+                sites.append((*p, plaza.get("ground_z", 0) + 0.38 + i * 0.001))
     return sites + [
         (*item["xy"], 0.42)
         for lake in data.get("waters", [])
@@ -261,7 +415,19 @@ def tree_sites(data, seed=42):
     ]
 
 
-def plant(points, seed, col):
+def tree_scale(data, p):
+    """Overlapping evidence: a clear opening takes priority over low canopy."""
+    return min(
+        (
+            zone["scale"]
+            for zone in data.get("planting_zones", [])
+            if inside(p, zone["outline_xy"])
+        ),
+        default=1,
+    )
+
+
+def plant(points, seed, col, *, scales=None):
     rng = random.Random(seed)
     bark = material("Bark", "514437")
     palette = ["376d50", "53864a", "659640", "85a545", "b8bc52", "d7a243", "448464"]
@@ -278,8 +444,9 @@ def plant(points, seed, col):
             batches.append(Mesh())
             canopies.append([])
         m = batches[-1]
-        h, r = rng.uniform(6.3, 11), rng.uniform(2.35, 3.42)
-        m.cylinder(x, y, z, 0.25, h * 0.58, bark, 6, 0.16)
+        size = scales[i] if scales is not None else 1
+        h, r = rng.uniform(6.3, 11) * size, rng.uniform(2.35, 3.42) * size
+        m.cylinder(x, y, z, 0.25 * size, h * 0.58, bark, 6, 0.16 * size)
         leaf = rng.choices(leaves, [19, 24, 20, 18, 8, 4, 11])[0]
         # Retain planting centres in metres for the browser, independent of
         # how Draco reorders, indexes or quantises the proxy triangles.
@@ -293,7 +460,7 @@ def plant(points, seed, col):
             )
             level = 0.61 + rng.uniform(-0.08, 0.08) if j < 4 else 0.79
             # Keep the proxy crown out of pedestrian headroom on short trees.
-            level = max(level, 0.298 + 2.35 / h)
+            level = max(level, 0.298 + 2.35 * size / h)
             crown = [
                 (u + r * a * 0.76, v + r * b * 0.76, z + h * (level + 0.298 * c))
                 for a, b, c in sphere

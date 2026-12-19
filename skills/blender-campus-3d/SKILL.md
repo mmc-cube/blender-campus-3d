@@ -12,8 +12,10 @@ description: 从零用极少 Token 构建 3D 校园/园区/建筑群的标准化
 1. 完整仓库、Python 3.11+、Blender 4.5 LTS（含 glTF/Draco）、中文字体、Node.js 20+。在新虚拟环境执行 `python -m pip install "Pillow>=10.1" "shapely>=2" playwright`、`python -m playwright install chromium`、`npm ci --prefix web --ignore-scripts`，运行 `python -m unittest discover -s tests`。
 2. 按 `examples/wuxi/classroom_prompt.txt` 和用户指定任务给出分镜，保存为 UTF-8 的 `shots.json`，不生成或执行模型提供的代码。不修改校园蓝图。
 3. 先运行 `python examples/wuxi/classroom.py --plan shots.json --assignment axis --check-only`。题目为临湖组时用 `lake`，自定义分镜不传 `--assignment`。不通过时按报错修正分镜。
-4. 校验通过后去掉 `--check-only`，指定空目录 `--out build/lesson`，需要高清作品加 `--final`。入口自动建模、渲染、导出、打包和回读；成功才会打印 `CLASSROOM_OK`。不需要外部底图。
+4. 校验通过后去掉 `--check-only`，指定空目录 `--out build/lesson`，需要高清作品加 `--final`，时间充裕的课前展映可改用 `--exhibit`（3840×2400，64 采样上限）。入口自动建模、渲染、导出、打包和回读；成功才会打印 `CLASSROOM_OK`。不需要外部底图。
 5. 断网测试 `python tests/viewer_smoke.py build/lesson/index.html` 和 `python tests/viewer_fallback.py build/lesson/index.html`。打开输出目录的 `00_课堂演示.html` 检查顺序、画面和三维交互，再交付整个目录。不能运行工具的聊天模型只能出分镜，应由本地主机执行并验收。
+6. 普通豆包聊天用仓库根目录 `双击_豆包复现.cmd` 手动交接，先保存原回答。没有模型访问权限时，`examples/wuxi/axis_example.json` 只能标作本机彩排。不得把预置题、其他模型结果或 GUI 启动成功作为豆包调用证明。
+7. 要交付离线课堂包，用 `python examples/wuxi/portable.py build/lesson archive/课堂随身包.zip`。解压并打开 `00_点击上课.html`；另用 `python tests/portable_smoke.py archive/课堂随身包.zip` 检查禁用脚本的课件和断网三维。
 
 ## 先选入口
 
@@ -126,8 +128,10 @@ description: 从零用极少 Token 构建 3D 校园/园区/建筑群的标准化
 
 ### Phase 4：分级模块化精修（单栋可独立迭代）
 - **核心地标（`hero`）**：逐栋编写 `src/buildings/<id>.py`（单文件 `<= 250` 行），严格对照 Phase 2 收集的实拍照片还原立面材质、窗格比例、屋顶造型、书法校名牌与看台弧形雨棚。
+- **按相同机位校核外观**：记录原图来源、裁切、模型尺度假设、相机与画幅。在新旧模型上固定这些条件，分别对照主轮廓、开口及侧后方。射线或材质遮罩检查几何，完整画面检查遮挡，两者不能互相代替。区分参与调形的点和独立校验点，记录未改善的方向；不要靠移楼、拉伸照片或更换对照机位降低偏差。完整仓库中的 `tests/library_projection.py` 仅演示无锡图书馆的固定机位复核，不是通用校准参数。
 - **常规楼群（`standard`）**：用 `scripts/building_templates.py` 根据每栋楼参数（层数、配色、坡顶/平顶、连廊标识）批量生成。
 - **运动场与绿化（`sport` / `prop`）**：按蓝图尺寸生成田径场、球场和看台，不能把估计的跑道尺寸当作已核实的 400 m 标准。用 `grove.py` 和 `street_detail.py` 补足枝叶、花池与比例参照。
+- **证据不足的对象**：总图只标用途、楼层或规划；影像标屋面投影；建成照片才标已见的立面。用 `basis` 说明依据和无法核定的部分。已有可靠轮廓、无立面证据时采用 `survey` 示意体量。连位置都未核实的对象不补猜测。不把预计交付、渲染效果或样例分镜称作实况。
 - **Phase 4 门禁**：渲染四宫格精修验收图（南门近景、主楼/图书馆近景、运动场+看台斜俯视、全校无人机视角），确认还原度通过。
 
 ### Phase 5：渲染着色 + 多天气氛围切换 + 双轨交付

@@ -16,6 +16,18 @@ SCRIPTS = ROOT / "skills/blender-campus-3d/scripts"
 LAYOUT = HERE / "campus_layout.json"
 CAMERAS = {
     "南门": "South",
+    "南门西侧门卫": "SouthGuard",
+    "南门东侧门卫": "SouthGuardEast",
+    "西大门": "WestGate",
+    "东门与实训中心": "EastGate",
+    "图书馆至勤学楼": "LibraryNorth",
+    "勤学楼": "Qinxue",
+    "体育馆": "Gym",
+    "梅园餐厅入口": "MeiyuanEntry",
+    "主体育场看台": "Grandstand",
+    "桃园田径场与运动馆": "Taoyuan",
+    "梅园餐厅与学生公寓": "Meiyuan",
+    "科教中心与东门新楼": "Science",
     "滨江大礼堂": "Hall",
     "主体育场": "Athletics",
     "图书馆主入口": "LibraryEntry",
@@ -111,8 +123,12 @@ def main():
     )
     parser.add_argument("--out", type=Path, default=ROOT / "build/classroom")
     parser.add_argument("--blender", default=os.getenv("BLENDER", "blender"))
-    parser.add_argument(
+    quality = parser.add_mutually_exclusive_group()
+    quality.add_argument(
         "--final", action="store_true", help="使用 2880×1800 / 48 采样上限"
+    )
+    quality.add_argument(
+        "--exhibit", action="store_true", help="展映版 3840×2400 / 64 采样上限"
     )
     parser.add_argument("--map", type=Path, help="可选：已与本例校准的正北底图")
     args = parser.parse_args()
@@ -133,9 +149,12 @@ def main():
     if not blender:
         parser.error("未找到 Blender，请用 --blender 指定可执行文件")
     blender = str(Path(blender).resolve())
-    width, height, samples = (
-        ("2880", "1800", "48") if args.final else ("1440", "900", "12")
-    )
+    if args.exhibit:
+        width, height, samples = "3840", "2400", "64"
+    elif args.final:
+        width, height, samples = "2880", "1800", "48"
+    else:
+        width, height, samples = "1440", "900", "12"
     options = [
         "--engine",
         "cycles",

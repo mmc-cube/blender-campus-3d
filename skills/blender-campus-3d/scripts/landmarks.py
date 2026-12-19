@@ -2,6 +2,7 @@
 
 import math
 from math import cos, pi, radians, sin
+from pathlib import Path
 
 import bpy
 from activity import activity
@@ -17,6 +18,11 @@ def curved(m, b):
     h, r = b["height"], b["size_wh"][0] / 2
     if b["template"] == "arc":
         activity(m, b, r, h, brick, white, glass, alu)
+        return
+    if b.get("id") == "LIB_ANNEX" and b["template"] == "round":
+        from library_annex import annex
+
+        annex(m, b, r, h, brick, glass, alu)
         return
     # The low annex tapers towards its roof. The glass follows that slope,
     # with arched, rather than rectangular, openings in the ceramic skin.
@@ -55,7 +61,7 @@ def auditorium(m, b):
     shade = material("Copper_Shade", "a35232", 0.54, 0.18)
     panes = [
         material("Glass_Azure", "496373", 0.095, 0.55),
-        material("Glass_Clear", "627984", 0.095, 0.63),
+        material("Glass_Clear", "5e7b8a", 0.08, 0.12),
         material("Glass_Smoke", "293c48", 0.13, 0.5),
     ]
     roof = material("Roof_StandingSeam", "7a8184", 0.34, 0.52)
@@ -223,23 +229,69 @@ def gate(m, b):
             m.box(s * (start + end) / 2, d * 0.234, z, end - start, 0.11, 0.07, metal)
 
 
+def _font_covers(font, text, col):
+    """Return True if Blender FreeType renders non-empty geometry for every character."""
+    for ch in set(text):
+        if ch.isspace():
+            continue
+        probe = bpy.data.curves.new("_FontProbe", "FONT")
+        probe.body = ch
+        probe.font = font
+        pobj = bpy.data.objects.new("_FontProbe", probe)
+        col.objects.link(pobj)
+        bpy.context.view_layer.update()
+        ok = pobj.dimensions.x > 0.05 and pobj.dimensions.y > 0.05
+        bpy.data.objects.remove(pobj, do_unlink=True)
+        bpy.data.curves.remove(probe)
+        if not ok:
+            return False
+    return True
+
+
+def _pick_inscription(b, stone_sign, col):
+    """Return (body, font) for an inscription; gate monuments prefer traditional calligraphy."""
+    raw = b["sign"]
+    if raw.isascii():
+        return raw, None
+    default_path = chinese_font(inscription=b.get("id") not in ("MEI_FOOD", "GYM"))
+    if stone_sign and raw == "无锡学院":
+        # Official visual identity (cwxu.edu.cn/xxgk/xfxx/xm.htm) & gate photos use
+        # traditional calligraphy on the South monument and West lintel; the West
+        # pier white vertical plaque (gate_style=None) stays simplified.
+        # STXINGKA.TTF lacks GBK traditional glyphs in FreeType, so pick a brush
+        # font that genuinely covers 無錫學院 (FZSTK running-script first).
+        trad = "無錫學院"
+        for cand in (
+            "C:/Windows/Fonts/FZSTK.TTF",
+            "C:/Windows/Fonts/STKAITI.TTF",
+            "C:/Windows/Fonts/simkai.ttf",
+            default_path,
+        ):
+            if cand and Path(cand).is_file():
+                font = bpy.data.fonts.load(str(Path(cand).resolve()))
+                if _font_covers(font, trad, col):
+                    return trad, font
+    return raw, bpy.data.fonts.load(default_path)
+
+
 def add_inscription(parent, b, col, *, tilt=pi / 2, finish=None):
     # Convert to a mesh, not an external font dependency in the saved .blend or GLB.
     curve = bpy.data.curves.new("Inscription", "FONT")
-    curve.body = b["sign"]
-    if not b["sign"].isascii():
-        curve.font = bpy.data.fonts.load(chinese_font(inscription=True))
-    curve.align_x = curve.align_y = "CENTER"
     mount = b.get("sign_mount")
     hall = b.get("template") == "auditorium"
-    stone_sign = "stone_wh" in b
+    stone_sign = "stone_wh" in b or b.get("gate_style") == "west"
+    body, font = _pick_inscription(b, stone_sign, col)
+    curve.body = body
+    if font is not None:
+        curve.font = font
+    curve.align_x = curve.align_y = "CENTER"
     curve.space_character = (
         2.6 if stone_sign else 1.26 if mount else 1.49 if hall else 2.42
     )
-    curve.resolution_u = 8 if stone_sign or not mount else 3
+    curve.resolution_u = 8 if stone_sign or hall or not mount else 3
     curve.bevel_depth = 0.006
-    curve.bevel_resolution = 0 if mount and not stone_sign else 1
-    curve.extrude = 0.022
+    curve.bevel_resolution = 1 if (stone_sign or hall or not mount) else 0
+    curve.extrude = 0.026 if stone_sign else 0.022
     obj = bpy.data.objects.new(b["id"] + "_Sign", curve)
     col.objects.link(obj)
     obj.parent = parent
@@ -249,6 +301,18 @@ def add_inscription(parent, b, col, *, tilt=pi / 2, finish=None):
         -b["size_wh"][1] * (0.5 if hall else 0.16) - 0.17,
         b["height"] * (0.536 if hall else 0.57),
     )
+    # Fit the measured letter height by tracking, not by squashing the
+    # glyphs. Fonts have different side bearings on different platforms.
+    measured = stone_sign and "sign_height" in b
+    if measured:
+        lo, hi = 1.0, 9.0
+        for _ in range(14):
+            curve.space_character = (lo + hi) / 2
+            bpy.context.view_layer.update()
+            if obj.dimensions.y * mount[4] > obj.dimensions.x * b["sign_height"]:
+                lo = curve.space_character
+            else:
+                hi = curve.space_character
     bpy.context.view_layer.update()
     scale = min(
         b["height"] * 0.72 / max(0.01, obj.dimensions.y),
@@ -265,12 +329,41 @@ def add_inscription(parent, b, col, *, tilt=pi / 2, finish=None):
     mesh = bpy.data.meshes.new_from_object(
         obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
     )
+    if measured or "cross_gable" in b:
+        for axis in (0, 1):
+            coords = [v.co[axis] for v in mesh.vertices]
+            center = (min(coords) + max(coords)) / 2
+            for v in mesh.vertices:
+                v.co[axis] -= center
     sign = bpy.data.objects.new(obj.name + "_Mesh", mesh)
     col.objects.link(sign)
     sign.parent = parent
     sign.matrix_basis = obj.matrix_basis
+    # Seat wall-mounted lettering cleanly onto its host facade (fixes floating
+    # signs like QINXUE_Sign_Mesh without disturbing calibrated gate/hall mounts).
+    if (
+        mount
+        and parent is not None
+        and parent.type == "MESH"
+        and len(parent.data.polygons) > 0
+        and b.get("id") not in ("SOUTH_GATE", "WEST_GATE", "WEST_GATE_Plaque", "HALL")
+    ):
+        verts = mesh.vertices
+        step = max(1, len(verts) // 400)
+        best_s = 1e9
+        best_norm = None
+        for idx in range(0, len(verts), step):
+            lp = sign.matrix_basis @ verts[idx].co
+            ok, loc, norm, _ = parent.closest_point_on_mesh(lp)
+            if ok:
+                signed = (lp - loc).dot(norm)
+                if signed < best_s:
+                    best_s = signed
+                    best_norm = norm.copy()
+        if best_norm is not None and 0.001 < best_s < 0.05:
+            sign.location = sign.location - best_norm * (best_s + 0.008)
     if stone_sign:
-        finish = material("Sign_Brass", "dba439", 0.2, 0.81)
+        finish = material("Sign_Brass", "e2ae3b", 0.18, 0.85)
     if finish is None:
         finish = (
             material("Sign_Gold", "ffda7f", 0.23, 0.46)

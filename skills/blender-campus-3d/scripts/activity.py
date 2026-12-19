@@ -11,12 +11,19 @@ def activity(m, b, r, h, brick, white, glass, alu):
     floors = b.get("floors", 3)
     step = h / floors
     dark = material("Glass_Smoke", "293c48", 0.13, 0.5)
-    clear = material("Glass_Clear", "627984", 0.095, 0.63)
+    # Canonical Glass_Clear signature shared across all campus scripts.
+    clear = material("Glass_Clear", "5e7b8a", 0.08, 0.12)
+    plinth = material("Entry_Stone", "99958e", 0.64)
+    step_stone = material("Entry_Steps", "bbb9b1", 0.76)
+    stainless = material("Stainless", "aaafb0", 0.26, 0.78)
+    reveal = material("Reveal", "20272b")
 
     def ring(a, c):
         return ellipse(0, 0, c, c, 64, 0, 85) + ellipse(0, 0, a, a, 64, 85, -85)
 
     m.prism(ring(0.72 * r + 0.52, r - 0.52), 0, h, dark)
+    # Ground-floor granite water-table plinth grounds the curved facade cleanly at z = 0.
+    m.prism(ring(0.72 * r + 0.12, r + 0.12), 0, 0.38, plinth)
     for i in range(floors):
         z = step * i
         m.prism(ring(0.72 * r - 0.64, r + 0.64), z, 0.41, white)
@@ -83,21 +90,39 @@ def activity(m, b, r, h, brick, white, glass, alu):
                 )
     m.prism(ring(r * 0.72 - 0.54, r + 0.56), h, 0.65, white)
     m.prism(ring(r * 0.72 + 0.44, r - 0.45), h + 0.65, 0.08, alu)
-    # Deep entrance portico and individual door leaves on the concave side.
+    # Deep entrance portico, curved granite entry steps, column plinths & door pulls.
     for j in range(9):
         t = 21 + j * 2.18
         a = radians(t)
         u = 0.72 * r - 0.12
+        # Two-step curved granite threshold seated solidly at z = 0.
+        m.box((u - 1.35) * cos(a), (u - 1.35) * sin(a), 0.0, 2.75, 1.56, 0.19, step_stone, t)
+        m.box((u - 0.78) * cos(a), (u - 0.78) * sin(a), 0.19, 1.62, 1.56, 0.20, step_stone, t)
         m.box(u * cos(a), u * sin(a), 0.39, 0.21, 1.42, 3.13, clear, t)
         m.box((u - 0.19) * cos(a), (u - 0.19) * sin(a), 0.39, 0.21, 0.099, 3.14, alu, t)
+        if j in (3, 4, 5):
+            m.box(
+                (u - 0.30) * cos(a),
+                (u - 0.30) * sin(a),
+                1.18,
+                0.055,
+                0.045,
+                0.72,
+                stainless,
+                t,
+            )
         m.box((u - 1.62) * cos(a), (u - 1.62) * sin(a), 3.54, 3.7, 1.55, 0.22, white, t)
+        m.box((u - 1.62) * cos(a), (u - 1.62) * sin(a), 3.76, 3.74, 1.56, 0.05, alu, t)
         if j % 4 == 0:
             m.box(
                 (u - 2.91) * cos(a), (u - 2.91) * sin(a), 0, 0.48, 0.41, 3.54, white, t
             )
+            m.box(
+                (u - 2.91) * cos(a), (u - 2.91) * sin(a), 0, 0.56, 0.49, 0.36, plinth, t
+            )
     # Glazed cylindrical stair with independent vertical fins.
     if "stair_drum" in b:
-        stair(m, b["stair_drum"], floors, step, h, brick, dark, white, alu)
+        stair(m, b["stair_drum"], floors, step, h, brick, dark, white, alu, plinth)
     for k in range(6):
         t = radians(12 + k * 10)
         m.box(
@@ -122,24 +147,26 @@ def activity(m, b, r, h, brick, white, glass, alu):
         )
     if "sign_mount" in b:
         x, y, z, angle, width = b["sign_mount"]
-        m.box(x, y, h + 1.013, width, 0.099, 0.09, alu, angle)
+        # Slim dark architectural bracing keeps the skyline lettering clean.
+        m.box(x, y, h + 1.013, width, 0.068, 0.065, reveal, angle)
         for i in range(-4, 5):
             u = i * width / 8
             m.box(
                 x + u * cos(radians(angle)),
                 y + u * sin(radians(angle)),
                 h + 0.63,
-                0.075,
-                0.081,
-                z - h - 0.27,
-                alu,
+                0.052,
+                0.056,
+                z - h - 0.30,
+                reveal,
                 angle,
             )
 
 
-def stair(m, drum, floors, step, h, brick, dark, white, alu):
+def stair(m, drum, floors, step, h, brick, dark, white, alu, plinth):
     cx, cy, radius = drum
     m.cylinder(cx, cy, 0, radius, h + 0.82, dark, 84)
+    m.cylinder(cx, cy, 0, radius + 0.42, 0.36, plinth, 84)
     for i in range(floors + 1):
         m.cylinder(cx, cy, i * step, radius + 0.26, 0.69, brick, 84)
         m.cylinder(cx, cy, i * step + 0.69, radius + 0.32, 0.11, alu, 84)
@@ -158,3 +185,4 @@ def stair(m, drum, floors, step, h, brick, dark, white, alu):
             360 * j / 84,
         )
     m.cylinder(cx, cy, h + 0.8, radius + 0.67, 0.32, white, 84)
+    m.cylinder(cx, cy, h + 1.12, radius + 0.70, 0.06, alu, 84)

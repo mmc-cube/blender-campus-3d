@@ -94,7 +94,7 @@ def labeled_map(data, out):
 
 def sheet(paths, output, captions):
     w, h = 1120, 710
-    columns = 3 if len(paths) == 9 else 2
+    columns = 4 if len(paths) >= 16 else 3 if len(paths) >= 9 else 2
     rows = (len(paths) + columns - 1) // columns
     board = Image.new("RGB", ((w + 6) * columns + 6, (h + 6) * rows + 6), "#142b3a")
     d = ImageDraw.Draw(board)

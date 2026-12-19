@@ -22,8 +22,8 @@ def entry_signs(parent, b, col):
     angle = b["entrance_angle_deg"]
     finish = material("Entry_Relief", "d3d0c3", 0.59)
     tilt = atan2(STONE_TOP - STONE_LOW, STONE_FRONT - STONE_BACK)
-    for i, (name, width, fraction) in enumerate(
-        zip(b["entry_inscription"], (3.53, 3.96), (0.63, 0.89))
+    for i, (name, width, fraction, lift) in enumerate(
+        zip(b["entry_inscription"], (3.53, 3.96), (0.63, 0.89), (0.014, 0.004))
     ):
         d = STONE_BACK + fraction * (STONE_FRONT - STONE_BACK)
         z = STONE_TOP + fraction * (STONE_LOW - STONE_TOP)
@@ -32,7 +32,7 @@ def entry_signs(parent, b, col):
             "sign": name,
             "size_wh": b["size_wh"],
             "height": b["height"],
-            "sign_mount": [*point(angle, 0, d, z + 0.035), angle + 90, width],
+            "sign_mount": [*point(angle, 0, d, z + lift), angle + 90, width],
         }
         add_inscription(parent, label, col, tilt=tilt, finish=finish)
 
@@ -47,10 +47,11 @@ def entrance(m, angle, massing=False):
     soffit = material("Entry_Soffit", "eceae4")
     stone = material("Entry_Steps", "bbb9b1", 0.76)
     plaque = material("Entry_Stone", "99958e", 0.64)
-    led = material("Entry_Display", "246581", 0.39, 0.08)
+    led = material("Entry_Display", "193b4d", 0.22, 0.15)
     shader = next(n for n in led.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-    shader.inputs["Emission Color"].default_value = (0.053, 0.36, 0.51, 1)
-    shader.inputs["Emission Strength"].default_value = 0.47
+    shader.inputs["Emission Color"].default_value = (0.04, 0.24, 0.36, 1)
+    shader.inputs["Emission Strength"].default_value = 0.14
+    lamp = material("Lamp", "ffedba")
     line = material("Door_Safety_Band", "3783ac", 0.44)
 
     def pt(u, d, z):
@@ -77,6 +78,13 @@ def entrance(m, angle, massing=False):
         for k in range(12):
             box(0, 38.5 - (k + 0.5) * 0.84, 0, 18.5, 0.84, 0.13 + (k + 1) * 0.35, stone)
         return
+    # Subtle soffit panel joints and recessed architectural downlights.
+    for d_light in (26.2, 31.3, 36.2):
+        bar((-8.8, d_light - 1.4, 11.585), (8.8, d_light - 1.4, 11.585), 0.022, plaque)
+        for u_light in (-6.4, -3.2, 0.0, 3.2, 6.4):
+            lx, ly, lz = pt(u_light, d_light, 11.56)
+            m.cylinder(lx, ly, lz, 0.145, 0.032, frame, 12)
+            m.cylinder(lx, ly, lz - 0.004, 0.105, 0.014, lamp, 12)
     for side in (-1, 1):
         # Side returns flare in steps as the flight widens.
         for start, end, inside in (
@@ -88,18 +96,28 @@ def entrance(m, angle, massing=False):
             mid = side * (inside + outer) * 0.5
             box(mid, (start + end) / 2, 0, outer - inside, end - start, 11.66, wall)
             box(side * (inside + 0.05), end - 0.23, 0, 0.49, 0.46, 11.65, wall)
+            # Granite plinth kick-base along stepped terracotta side walls.
+            box(
+                side * (inside - 0.015),
+                (start + end) / 2,
+                0,
+                0.06,
+                end - start,
+                0.24,
+                stone,
+            )
             if start == 22.4:
                 box(side * (inside - 0.055), 25.19, deck, 0.13, 2.41, 2.43, frame)
             for h in range(1, 10):
                 bar(
                     (side * inside, start, 1.18 * h),
                     (side * inside, end, 1.18 * h),
-                    0.019,
+                    0.022,
                     joint,
                 )
             for j in range(1, 4):
                 d = start + (end - start) * j / 4
-                bar((side * inside, d, 0), (side * inside, d, 11.54), 0.018, joint)
+                bar((side * inside, d, 0.24), (side * inside, d, 11.54), 0.022, joint)
     # Dark head rail behind the glazed transom. The paired doors sit on the landing.
     box(0, 23.84, deck + 2.49, 12.1, 0.57, 0.37, frame)
     for k in range(-3, 4):
@@ -113,6 +131,7 @@ def entrance(m, angle, massing=False):
             for s in (-1, 1):
                 u = x + s * 0.38
                 box(u, 23.62, deck + 0.04, 0.732, 0.095, 2.49, doors)
+                box(u, 23.675, deck + 0.04, 0.72, 0.015, 0.18, steel)
                 box(u + s * 0.37, 23.68, deck, 0.061, 0.08, 2.55, frame)
                 bar(
                     (x + s * 0.104, 23.79, deck + 0.54),
@@ -143,6 +162,8 @@ def entrance(m, angle, massing=False):
             m.face(
                 [screen(i, a), screen(i + 1, a), screen(i + 1, b), screen(i, b)], mat
             )
+        if i % 4 == 0:
+            m.beam(screen(i, 7.78, 0.01), screen(i, 9.38, 0.01), 0.024, frame)
         for z in (7.64, 9.49):
             m.face(
                 [
@@ -179,6 +200,8 @@ def entrance(m, angle, massing=False):
                     d = front - i * 0.32
                     z = base + i * 0.15
                     bar((u, d, z - 0.06), (u, d, z + 1.1), 0.034)
+                    fx, fy, fz = pt(u, d, z)
+                    m.cylinder(fx, fy, fz - 0.01, 0.055, 0.028, steel, 8)
                 if not flight:
                     end_u = side * min(abs(u), 7.33)
                     bar((u, 33.98, 3.33), (end_u, 32.98, 3.33), 0.059)

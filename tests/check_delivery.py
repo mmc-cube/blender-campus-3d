@@ -7,6 +7,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from PIL import Image, ImageStat
 
@@ -41,6 +42,21 @@ def check_frame(source, digests):
         return pixels.size
 
 
+def check_links(out, page):
+    """Check offline files and anchors, including links to another local page."""
+    root = out.resolve()
+    for target in re.findall(r'\s(?:href|src)="([^"]+)"', page):
+        url = urlsplit(target)
+        assert not url.scheme and not url.netloc, target
+        relative = unquote(url.path)
+        if relative:
+            path = (root / relative).resolve()
+            assert path.is_relative_to(root) and path.is_file(), target
+        if url.fragment:
+            html = path.read_text(encoding="utf8") if relative else page
+            assert unquote(url.fragment) in re.findall(r'\sid="([^"]+)"', html), target
+
+
 def lesson(out, size, digests):
     sys.path.insert(0, str(ROOT / "examples/wuxi"))
     from classroom import CAMERAS, WEATHER, parse_plan
@@ -59,14 +75,10 @@ def lesson(out, size, digests):
         )
         assert source == expected, (i, source)
         # Day shots intentionally reuse a verified detail. Extra weather shots must
-        # differ from all 13 base images as well as from each other.
+        # differ from all base images as well as from each other.
         if preset != "day":
             assert check_frame(out / source, digests) == size, source
-    for target in re.findall(r'href="([^"]+)"', page):
-        if target.startswith("#"):
-            assert f'id="{target[1:]}"' in page
-        else:
-            assert (out / target).is_file(), target
+    check_links(out, page)
     print("LESSON_OK:", len(items), "shots")
 
 
@@ -124,12 +136,39 @@ def check(out, plan):
             assert "Library_Doors" in materials, name
             if name != "massing.glb":
                 assert "Library_Lake_Doors" in materials, name
+                for key, part in {
+                    "GYM": "Arena_Louver",
+                    "CONN_GYM": "Gallery_Fascia",
+                    "WEST_GATE": "West_Lintel",
+                    "MEI_FOOD": "Mei_Entry",
+                    "MEI_3": "Mei_Glass",
+                    "STAND": "Stand_Blue",
+                    "TRACK_E": "Main_White",
+                    "TRACK_W": "Taoyuan_Mown",
+                    "INNOVATION": "Survey_Stone",
+                    "TRAINING": "Survey_Stone",
+                }.items():
+                    assert part in feature_materials(out / "models" / name, key), (
+                        name,
+                        key,
+                        part,
+                    )
+                assert "West_Plaque" in feature_materials(
+                    out / "models" / name, "WEST_GATE"
+                ), name
+                assert {
+                    "Mei_Vestibule",
+                    "Mei_Portal_Glass",
+                    "Mei_Door_Band",
+                } <= feature_materials(out / "models" / name, "MEI_FOOD"), name
+            assert "Gate_Officer" in feature_materials(
+                out / "models" / name, "SOUTH_GATE"
+            ), name
         page = (out / "00_作品导览.html").read_text(encoding="utf8")
         assert set(re.findall(r'href="renders/detail_(\w+)\.png"', page)) == {
             v["name"] for v in views
         }, "Portfolio view mismatch"
-        for path in re.findall(r'(?:href|src)="([^"]+)"', page):
-            assert (out / path).is_file(), path
+        check_links(out, page)
     if (out / "proofs/lesson.json").exists() or (out / "00_课堂演示.html").exists():
         lesson(out, next(iter(sizes)), digests.copy())
     print(

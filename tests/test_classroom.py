@@ -45,6 +45,28 @@ class LessonTest(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "Duplicate"):
                 check_frame(source, digests)
 
+    def test_local_links_resolve_fragments_in_the_right_file(self):
+        from check_delivery import check_links
+
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            (out / "作品 导览.html").write_text(
+                '<h2 id="resources">说明</h2>', encoding="utf8"
+            )
+            current = '<section id="shot-1"></section>'
+            for url in ("#shot-1", "作品 导览.html#resources", "作品%20导览.html"):
+                check_links(out, current + f'<a href="{url}">查看</a>')
+            for url in (
+                "#resources",
+                "作品 导览.html#shot-1",
+                "作品 导览.html#missing",
+                "不存在.html#resources",
+                "https://example.com/作品",
+                "../example",
+            ):
+                with self.subTest(url=url), self.assertRaises(AssertionError):
+                    check_links(out, current + f'<a href="{url}">查看</a>')
+
     def test_fenced_and_plain_plans(self):
         data = {
             "shots": [
