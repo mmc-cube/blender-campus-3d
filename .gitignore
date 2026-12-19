@@ -4,7 +4,10 @@ __pycache__/
 .DS_Store
 Thumbs.db
 build/
+archive/
 refs/
 *.blend
 *.blend1
 *.glb
+node_modules/
+.ruff_cache/

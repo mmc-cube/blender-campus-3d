@@ -43,6 +43,7 @@
       "height": 6.0,
       "ground_z": 0.0,
       "rotation_deg": 0.0,
+      "template": "gate",
       "photo_ref": "refs/main_gate.jpg",
       "notes": "Hero landmark: build standalone module src/buildings/main_gate.py"
     },
@@ -84,11 +85,13 @@
       "tier": "hero",
       "xy": [240.0, -60.0],
       "size_wh": [120.0, 180.0],
-      "height": 12.0,
+      "height": 0.28,
+      "template": "track",
+      "lanes": 8,
       "ground_z": -2.5,
       "rotation_deg": 0.0,
       "photo_ref": "refs/stadium.jpg",
-      "notes": "Sloped terrain zone; ground_z = -2.5m."
+      "notes": "Recessed field at ground_z = -2.5m."
     }
   ]
 }
