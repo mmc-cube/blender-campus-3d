@@ -141,7 +141,7 @@ function makeGrainTexture(seed, mode) {
   return tex;
 }
 
-async function finishes(model, renderer, scene) {
+async function finishes(model, renderer, scene, reflUniforms) {
   // The GLB keeps compact solid materials. The viewer supplies ground/wall UVs, PMREM IBL & bump maps.
   const loader = new T.TextureLoader();
   const textures = {};
@@ -231,6 +231,32 @@ async function finishes(model, renderer, scene) {
     } else if (baseName === 'Water') {
       material.envMap = envMap;
       material.envMapIntensity = 1.55;
+      material.onBeforeCompile = shader => {
+        shader.uniforms.uReflMap = reflUniforms.uReflMap;
+        shader.uniforms.uReflMatrix = reflUniforms.uReflMatrix;
+        shader.uniforms.uReflMix = reflUniforms.uReflMix;
+        shader.uniforms.uReflRipple = reflUniforms.uReflRipple;
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nuniform mat4 uReflMatrix;\nvarying vec4 vReflCoord;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvReflCoord = uReflMatrix * modelMatrix * vec4(transformed, 1.0);');
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform sampler2D uReflMap;\nuniform float uReflMix;\nuniform float uReflRipple;\nvarying vec4 vReflCoord;')
+          .replace('#include <tonemapping_fragment>', `
+            if (uReflMix > 0.001 && vReflCoord.w > 0.001) {
+              vec2 ruv = vReflCoord.xy / vReflCoord.w;
+              vec3 wn = normalize(normal);
+              vec3 gn = normalize(geometryNormal);
+              ruv += (wn.xy - gn.xy) * uReflRipple;
+              vec2 edge = smoothstep(vec2(0.0), vec2(0.015), ruv) * smoothstep(vec2(1.0), vec2(0.985), ruv);
+              vec3 reflCol = texture2D(uReflMap, clamp(ruv, 0.002, 0.998)).rgb;
+              float fres = mix(0.28, 0.94, pow(1.0 - clamp(dot(wn, normalize(vViewPosition)), 0.0, 1.0), 2.6));
+              gl_FragColor.rgb = mix(gl_FragColor.rgb, reflCol, clamp(fres * uReflMix * edge.x * edge.y, 0.0, 0.94));
+            }
+            #include <tonemapping_fragment>
+          `);
+      };
+      material.customProgramCacheKey = () => 'ming-lake-planar-refl-v1';
+      material.needsUpdate = true;
     }
     const surface = surfaces[baseName];
     if (!surface) return;
@@ -370,12 +396,27 @@ async function start() {
   const model = await loadCampus();
   progress('准备校园材质');
   const scene = new T.Scene();
-  if (!lite) await finishes(model, renderer, scene);
+  const reflMatrix = new T.Matrix4();
+  const reflRT = lite ? null : new T.WebGLRenderTarget(768, 768, {
+    minFilter: T.LinearFilter, magFilter: T.LinearFilter,
+  });
+  const reflUniforms = {
+    uReflMap: { value: reflRT ? reflRT.texture : null },
+    uReflMatrix: { value: reflMatrix },
+    uReflMix: { value: 0 },
+    uReflRipple: { value: .018 },
+  };
+  if (!lite) await finishes(model, renderer, scene, reflUniforms);
   scene.add(model);
-  const targets = new Map(), materials = new Set(), pickable = [], fine = [];
+  const targets = new Map(), materials = new Set(), pickable = [], fine = [], waterMeshes = [];
+  let waterY = -1.36;
   model.traverse(obj => {
     if (obj.userData.campus_id) targets.set(obj.userData.campus_id, obj);
     if (!obj.isMesh) return;
+    if (obj.material.name.split('.')[0] === 'Water') {
+      waterMeshes.push(obj);
+      waterY = new T.Box3().setFromObject(obj).max.y;
+    }
     // Mullions, bevelled lettering, etc. are subpixel on the full-campus view.
     const tiny = /^(Aluminium|Petals_|Seats|Panel_Joint|Sign_|Stainless|Flag_Stars|Trainer|Denim)/.test(obj.material.name);
     if (tiny) fine.push(obj);
@@ -426,6 +467,57 @@ async function start() {
     '夕照': new T.FogExp2(0xebd2be, .00044),
     '夜景': new T.FogExp2(0x111f32, .00062),
   };
+  const reflBgs = {
+    '日间': new T.Color(0x9fc2de),
+    '夕照': new T.Color(0xc58d78),
+    '夜景': new T.Color(0x0b1628),
+  };
+  const reflPersp = new T.PerspectiveCamera();
+  const reflOrtho = new T.OrthographicCamera();
+  const reflBias = new T.Matrix4().set(.5,0,0,.5, 0,.5,0,.5, 0,0,.5,.5, 0,0,0,1);
+  const reflClip = [new T.Plane(new T.Vector3(0, 1, 0), -waterY + .04)];
+  const _camPos = new T.Vector3(), _fwd = new T.Vector3(), _up = new T.Vector3(), _look = new T.Vector3();
+  function renderReflection(mode) {
+    if (!reflRT || !waterMeshes.length) { reflUniforms.uReflMix.value = 0; return; }
+    _camPos.setFromMatrixPosition(camera.matrixWorld);
+    if (_camPos.y <= waterY + .08) { reflUniforms.uReflMix.value = 0; return; }
+    const vCam = camera === lens ? reflPersp : reflOrtho;
+    _fwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    _up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    _look.copy(_camPos).add(_fwd);
+    vCam.position.set(_camPos.x, 2 * waterY - _camPos.y, _camPos.z);
+    vCam.up.set(_up.x, -_up.y, _up.z);
+    vCam.lookAt(_look.x, 2 * waterY - _look.y, _look.z);
+    if (camera === lens) {
+      vCam.fov = lens.fov; vCam.aspect = lens.aspect; vCam.near = lens.near; vCam.far = lens.far; vCam.zoom = lens.zoom;
+    } else {
+      Object.assign(vCam, {left:ortho.left, right:ortho.right, top:ortho.top, bottom:ortho.bottom, near:ortho.near, far:ortho.far, zoom:ortho.zoom});
+    }
+    if (camera.view?.enabled) {
+      vCam.setViewOffset(camera.view.fullWidth, camera.view.fullHeight, -camera.view.offsetX, camera.view.offsetY, camera.view.width, camera.view.height);
+    } else vCam.clearViewOffset();
+    vCam.updateProjectionMatrix();
+    vCam.updateMatrixWorld();
+    reflMatrix.copy(reflBias).multiply(vCam.projectionMatrix).multiply(vCam.matrixWorldInverse);
+    reflUniforms.uReflMix.value = mode === '夜景' ? .96 : mode === '夕照' ? .76 : .52;
+    reflUniforms.uReflRipple.value = mode === '夜景' ? .012 : mode === '夕照' ? .016 : .020;
+    for (const w of waterMeshes) w.visible = false;
+    floor.visible = false;
+    const prevBg = scene.background, prevShadow = renderer.shadowMap.enabled;
+    scene.background = reflBgs[mode] || reflBgs['日间'];
+    renderer.shadowMap.enabled = false;
+    renderer.clippingPlanes = reflClip;
+    orientTrees(vCam, mode);
+    renderer.setRenderTarget(reflRT);
+    renderer.clear();
+    renderer.render(scene, vCam);
+    renderer.setRenderTarget(null);
+    renderer.clippingPlanes = [];
+    renderer.shadowMap.enabled = prevShadow;
+    scene.background = prevBg;
+    floor.visible = true;
+    for (const w of waterMeshes) w.visible = true;
+  }
   function updateFog() {
     scene.fog = camera === lens ? (fogs[$('select').value] || fogs['日间']) : null;
   }
@@ -438,9 +530,11 @@ async function start() {
       try {
         camera.updateMatrixWorld();
         updateFog();
-        orientTrees(camera, $('select').value);
+        const mode = $('select').value;
         const close = camera === lens || camera.right * 2 / camera.zoom < span*.52;
         for (const obj of fine) obj.visible = close;
+        renderReflection(mode);
+        orientTrees(camera, mode);
         renderer.render(scene,camera);
         if (context.isContextLost()) throw Error('图形上下文丢失');
         if (!canvas.dataset.ready) {
@@ -475,7 +569,8 @@ async function start() {
       const base = m.name.split('.')[0];
       if (m.envMap) {
         const isWater = base === 'Water';
-        m.envMapIntensity = night ? (isWater ? .42 : .18) : warm ? (isWater ? 1.15 : .85) : (isWater ? 1.55 : 1.35);
+        m.envMapIntensity = night ? (isWater ? .32 : .18) : warm ? (isWater ? .95 : .85) : (isWater ? 1.25 : 1.35);
+        if (isWater && !lite) m.color.setHex(night ? 0x0b1a2a : warm ? 0x1e383a : 0x1e433e);
       }
       if (base === 'Glass_Smoke' || base === 'Balcony_Glass') {
         m.emissive.setHex(0);

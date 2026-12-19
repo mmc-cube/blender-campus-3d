@@ -331,6 +331,23 @@ def apply_rain_night_materials(scene):
                 min_strength=0.02,
                 max_strength=2.15,
             )
+        elif base_name == "Water":
+            # Calm glossy night lake mirror so library windows & quay lamps shimmer across Ming Lake.
+            if "Roughness" in bsdf.inputs:
+                bsdf.inputs["Roughness"].default_value = 0.018
+            if "IOR" in bsdf.inputs:
+                bsdf.inputs["IOR"].default_value = 1.62
+            if "Specular IOR Level" in bsdf.inputs:
+                bsdf.inputs["Specular IOR Level"].default_value = 0.92
+            if "Coat Weight" in bsdf.inputs:
+                bsdf.inputs["Coat Weight"].default_value = 0.78
+            if "Coat Roughness" in bsdf.inputs:
+                bsdf.inputs["Coat Roughness"].default_value = 0.015
+            for node in mat.node_tree.nodes:
+                if node.type == "BUMP":
+                    node.inputs["Strength"].default_value = min(
+                        float(node.inputs["Strength"].default_value), 0.055
+                    )
         elif any(
             k in name_l
             for k in (
